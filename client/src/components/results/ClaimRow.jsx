@@ -1,14 +1,63 @@
 import { useState } from 'react';
-import { ChevronDown, ChevronRight, MapPin, ThumbsUp, ThumbsDown, Loader2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, MapPin, ThumbsUp, ThumbsDown, Loader2, Stethoscope } from 'lucide-react';
 import StatusBadge from '../common/StatusBadge';
 import { submitFeedback } from '../../api/collaborationApi';
 
-export default function ClaimRow({ claim, index, isSelected, onSelect, analysisId, userFeedback }) {
+const ANNOTATION_STATUS = {
+  confirmed: { label: 'Confirmed', className: 'bg-status-verified text-white' },
+  dismissed: { label: 'Dismissed', className: 'bg-text-medium text-white' },
+  needs_review: { label: 'Needs review', className: 'bg-status-mismatch text-white' },
+};
+
+/**
+ * Props added for M18 (clinician annotations):
+ *   annotations    annotations for this claim (from GET /collaboration/annotations/:id)
+ *   canAnnotate    true for clinicians/admins with write access
+ *   onAnnotate     async (claimId, { status, note }) => void
+ *   currentUserId  used to pre-fill the user's own annotation
+ *   canGiveFeedback  false hides the Agree/Disagree buttons (view-only access)
+ */
+export default function ClaimRow({
+  claim,
+  index,
+  isSelected,
+  onSelect,
+  analysisId,
+  userFeedback,
+  annotations = [],
+  canAnnotate = false,
+  onAnnotate,
+  currentUserId,
+  canGiveFeedback = true,
+}) {
   const [expanded, setExpanded] = useState(false);
   const [feedbackState, setFeedbackState] = useState(userFeedback || null); // 'thumbs_up' | 'thumbs_down' | null
   const [correctionText, setCorrectionText] = useState('');
   const [showCorrectionInput, setShowCorrectionInput] = useState(false);
   const [feedbackLoading, setFeedbackLoading] = useState(false);
+
+  // M18 — clinician annotation form (pre-filled with the user's own annotation)
+  const ownAnnotation = annotations.find(
+    (a) => String(a.clinician?._id || a.clinician) === String(currentUserId)
+  );
+  const [annotationStatus, setAnnotationStatus] = useState(ownAnnotation?.status || 'confirmed');
+  const [annotationNote, setAnnotationNote] = useState(ownAnnotation?.note || '');
+  const [annotationSaving, setAnnotationSaving] = useState(false);
+  const [annotationMessage, setAnnotationMessage] = useState('');
+
+  const handleAnnotationSave = async () => {
+    if (!onAnnotate || !claim._id) return;
+    setAnnotationSaving(true);
+    setAnnotationMessage('');
+    try {
+      await onAnnotate(claim._id, { status: annotationStatus, note: annotationNote.trim() || null });
+      setAnnotationMessage('Annotation saved.');
+    } catch (err) {
+      setAnnotationMessage(err.response?.data?.message || 'Could not save the annotation.');
+    } finally {
+      setAnnotationSaving(false);
+    }
+  };
 
   const getStatus = () => {
     switch (claim.verdict) {
@@ -138,8 +187,68 @@ export default function ClaimRow({ claim, index, isSelected, onSelect, analysisI
             </div>
           )}
 
+          {/* M18 — Clinician annotations */}
+          {(annotations.length > 0 || canAnnotate) && (
+            <div className="mt-3 pt-3 border-t border-border-light" onClick={(e) => e.stopPropagation()}>
+              <p className="flex items-center gap-1.5 text-xs font-semibold text-text-medium uppercase tracking-wide mb-2">
+                <Stethoscope className="w-3 h-3" />
+                Clinician Annotations
+              </p>
+
+              {annotations.length > 0 && (
+                <div className="space-y-1.5 mb-2">
+                  {annotations.map((a) => {
+                    const st = ANNOTATION_STATUS[a.status] || ANNOTATION_STATUS.needs_review;
+                    return (
+                      <div key={a._id} className="flex items-start gap-2 text-xs">
+                        <span className={`px-2 py-0.5 rounded-full font-semibold uppercase text-[10px] shrink-0 ${st.className}`}>
+                          {st.label}
+                        </span>
+                        <span className="text-text-dark">
+                          <span className="font-semibold">{a.clinician?.fullName || 'Clinician'}</span>
+                          {a.note ? ` — ${a.note}` : ''}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {canAnnotate && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={annotationStatus}
+                    onChange={(e) => setAnnotationStatus(e.target.value)}
+                    className="px-2 py-1.5 text-xs border border-border-light rounded bg-panel text-text-dark focus:outline-none focus:border-border-focus"
+                  >
+                    <option value="confirmed">Confirm AI verdict</option>
+                    <option value="dismissed">Dismiss AI verdict</option>
+                    <option value="needs_review">Needs review</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={annotationNote}
+                    onChange={(e) => setAnnotationNote(e.target.value)}
+                    maxLength={2000}
+                    placeholder="Clinical note (optional)"
+                    className="flex-1 min-w-[140px] px-2 py-1.5 text-xs border border-border-light rounded bg-panel text-text-dark placeholder-text-light focus:outline-none focus:border-border-focus"
+                  />
+                  <button
+                    onClick={handleAnnotationSave}
+                    disabled={annotationSaving}
+                    className="px-3 py-1.5 text-xs font-medium bg-chrome-section text-white rounded hover:bg-chrome-section-alt transition-colors disabled:opacity-50 flex items-center gap-1"
+                  >
+                    {annotationSaving && <Loader2 className="w-3 h-3 animate-spin" />}
+                    {ownAnnotation ? 'Update' : 'Save'}
+                  </button>
+                  {annotationMessage && <span className="text-xs text-text-medium">{annotationMessage}</span>}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* F44 — Feedback buttons */}
-          {analysisId && claim._id && (
+          {analysisId && claim._id && canGiveFeedback && (
             <div className="mt-3 pt-3 border-t border-border-light">
               <p className="text-xs font-semibold text-text-medium uppercase tracking-wide mb-2">
                 Rate AI Verdict

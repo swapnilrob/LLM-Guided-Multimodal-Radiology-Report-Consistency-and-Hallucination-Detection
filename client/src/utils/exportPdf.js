@@ -1,8 +1,24 @@
+// Escape text before putting it into the printable HTML page
+const esc = (value) =>
+  String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+const DECISION_LABELS = {
+  accepted: 'AI suggestion accepted',
+  overruled: 'Overruled — edited by clinician',
+  marked_valid: 'Original report marked as a valid clinical finding',
+};
+
 export function exportAnalysisPdf(analysis) {
   const claims = analysis.claims || [];
   const violations = analysis.consistencyViolations || [];
-  const reportText = analysis.reportText || analysis.report || '';
-  const correctedReport = analysis.correctedReport || '';
+  const reportText = analysis.originalReportText || analysis.reportText || analysis.report || '';
+  const correctedReport = analysis.correctedReportText || analysis.correctedReport || '';
+  const decision = analysis.clinicianDecision || null;
   const score = analysis.reliabilityScore ?? 0;
   const date = analysis.createdAt
     ? new Date(analysis.createdAt).toLocaleString('en-US', {
@@ -36,8 +52,8 @@ export function exportAnalysisPdf(analysis) {
         return `
           <tr>
             <td style="padding:8px;border-bottom:1px solid #E0E0E0;font-family:monospace;font-size:12px;color:#616161;">${id}</td>
-            <td style="padding:8px;border-bottom:1px solid #E0E0E0;font-size:13px;">${c.claimText || c.text || c.claim || 'N/A'}</td>
-            <td style="padding:8px;border-bottom:1px solid #E0E0E0;text-align:center;font-weight:bold;font-size:12px;">${c.riskScore !== undefined ? c.riskScore + '%' : '—'}</td>
+            <td style="padding:8px;border-bottom:1px solid #E0E0E0;font-size:13px;">${esc(c.claimText || c.text || c.claim || 'N/A')}</td>
+            <td style="padding:8px;border-bottom:1px solid #E0E0E0;text-align:center;font-weight:bold;font-size:12px;">${c.riskScore !== undefined && c.riskScore !== null ? esc(c.riskScore) + '%' : '—'}</td>
             <td style="padding:8px;border-bottom:1px solid #E0E0E0;text-align:center;">
               <span style="background:${verdictColor};color:white;padding:2px 8px;border-radius:10px;font-size:10px;font-weight:600;">${verdictLabel}</span>
             </td>
@@ -46,7 +62,7 @@ export function exportAnalysisPdf(analysis) {
           <tr>
             <td></td>
             <td colspan="3" style="padding:4px 8px 12px;font-size:12px;color:#616161;border-bottom:1px solid #E0E0E0;">
-              <em>Explanation:</em> ${c.explanation}
+              <em>Explanation:</em> ${esc(c.explanation)}
             </td>
           </tr>` : ''}
         `;
@@ -60,13 +76,13 @@ export function exportAnalysisPdf(analysis) {
           <strong style="font-size:12px;color:#EF6C00;">Violation ${i + 1}</strong>
           <div style="display:flex;gap:12px;margin-top:8px;">
             <div style="flex:1;background:#FFF3E0;padding:8px;border-radius:4px;font-size:12px;">
-              <strong>Findings:</strong> ${v.findingsText || v.findings || 'N/A'}
+              <strong>Findings:</strong> ${esc(v.findingsSentence || v.findingsText || v.findings || 'N/A')}
             </div>
             <div style="flex:1;background:#FBE9E7;padding:8px;border-radius:4px;font-size:12px;">
-              <strong>Impression:</strong> ${v.impressionText || v.impression || 'N/A'}
+              <strong>Impression:</strong> ${esc(v.impressionSentence || v.impressionText || v.impression || 'N/A')}
             </div>
           </div>
-          ${v.explanation ? `<p style="font-size:11px;color:#616161;margin-top:6px;">${v.explanation}</p>` : ''}
+          ${v.explanation ? `<p style="font-size:11px;color:#616161;margin-top:6px;">${esc(v.explanation)}</p>` : ''}
         </div>
       `).join('')
     : '<p style="color:#9E9E9E;font-size:13px;">No consistency violations detected.</p>';
@@ -76,7 +92,7 @@ export function exportAnalysisPdf(analysis) {
     <!DOCTYPE html>
     <html>
     <head>
-      <title>Analysis Report — ${date}</title>
+      <title>Analysis Report — ${esc(date)}</title>
       <style>
         body { font-family: 'Segoe UI', Arial, sans-serif; color: #212121; margin: 40px; line-height: 1.5; }
         h1 { color: #004D40; font-size: 20px; margin-bottom: 4px; }
@@ -107,7 +123,7 @@ export function exportAnalysisPdf(analysis) {
       </table>
 
       <h2>Original Report</h2>
-      <div style="background:#F5F5F5;padding:12px;border-radius:4px;font-size:13px;white-space:pre-wrap;">${reportText || 'N/A'}</div>
+      <div style="background:#F5F5F5;padding:12px;border-radius:4px;font-size:13px;white-space:pre-wrap;">${esc(reportText || 'N/A')}</div>
 
       <h2>Claim Verification</h2>
       <table>
@@ -129,7 +145,16 @@ export function exportAnalysisPdf(analysis) {
 
       ${correctedReport ? `
         <h2>AI Corrected Report</h2>
-        <div style="background:#E0F2F1;padding:12px;border-radius:4px;border-left:4px solid #00838F;font-size:13px;white-space:pre-wrap;">${correctedReport}</div>
+        <div style="background:#E0F2F1;padding:12px;border-radius:4px;border-left:4px solid #00838F;font-size:13px;white-space:pre-wrap;">${esc(correctedReport)}</div>
+      ` : ''}
+
+      ${decision ? `
+        <h2>Final Report (Clinician Decision)</h2>
+        <p style="font-size:12px;color:#616161;margin:0 0 6px;">
+          ${esc(DECISION_LABELS[decision.action] || decision.action)}${decision.decidedBy?.fullName ? ` — ${esc(decision.decidedBy.fullName)}` : ''}${decision.decidedAt ? `, ${esc(new Date(decision.decidedAt).toLocaleString())}` : ''}
+        </p>
+        <div style="background:#FFFFFF;padding:12px;border-radius:4px;border:1px solid #E0E0E0;border-left:4px solid #388E3C;font-size:13px;white-space:pre-wrap;">${esc(decision.finalReportText)}</div>
+        ${decision.note ? `<p style="font-size:12px;color:#616161;margin-top:6px;"><strong>Note:</strong> ${esc(decision.note)}</p>` : ''}
       ` : ''}
 
       <div class="disclaimer">
@@ -143,6 +168,10 @@ export function exportAnalysisPdf(analysis) {
 
   // Open in a new window and trigger print
   const printWindow = window.open('', '_blank');
+  if (!printWindow) {
+    window.alert('Please allow pop-ups for this site to export the PDF.');
+    return;
+  }
   printWindow.document.write(html);
   printWindow.document.close();
 

@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   CloudUpload,
@@ -7,9 +7,11 @@ import {
   Image as ImageIcon,
   AlertCircle,
   Loader2,
+  Users,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { createAnalysis } from '../api/analysisApi';
+import { getMyTeams } from '../api/teamApi';
 import Layout from '../components/layout/Layout';
 import SectionHeader from '../components/common/SectionHeader';
 
@@ -24,6 +26,16 @@ export default function UploadPage() {
 
   // ── Report text state ──
   const [reportText, setReportText] = useState('');
+
+  // ── H7: optional team workspace ──
+  const [teams, setTeams] = useState([]);
+  const [teamId, setTeamId] = useState('');
+
+  useEffect(() => {
+    getMyTeams()
+      .then((data) => setTeams(data.teams || []))
+      .catch(() => setTeams([]));
+  }, []);
 
   // ── UI state ──
   const [error, setError] = useState('');
@@ -129,6 +141,7 @@ export default function UploadPage() {
       const formData = new FormData();
       formData.append('image', imageFile);
       formData.append('reportText', reportText.trim());
+      if (teamId) formData.append('teamId', teamId);
 
       // Call the backend
       const data = await createAnalysis(token, formData);
@@ -283,6 +296,27 @@ export default function UploadPage() {
             </div>
           </div>
         </div>
+
+        {/* ── Panel 3: Team workspace (optional) ── */}
+        {teams.length > 0 && (
+          <div className="bg-panel rounded border border-border-light overflow-hidden">
+            <SectionHeader number="3" title="TEAM WORKSPACE (OPTIONAL)" />
+            <div className="p-4 flex flex-wrap items-center gap-3">
+              <Users className="w-4 h-4 text-text-light" />
+              <select
+                value={teamId}
+                onChange={(e) => setTeamId(e.target.value)}
+                className="px-3 py-2 text-sm border border-border-light rounded-sm bg-input-bg text-text-dark focus:outline-none focus:border-border-focus"
+              >
+                <option value="">Private — only me</option>
+                {teams.map((t) => (
+                  <option key={t._id} value={t._id}>{t.name}</option>
+                ))}
+              </select>
+              <p className="text-xs text-text-medium">Members of the selected team can open and comment on this analysis.</p>
+            </div>
+          </div>
+        )}
 
         {/* ── Submit Section ── */}
         <div className="bg-panel rounded border border-border-light p-4">

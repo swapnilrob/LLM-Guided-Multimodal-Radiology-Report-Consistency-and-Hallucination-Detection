@@ -1,8 +1,9 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { Loader2, AlertCircle, ArrowLeft, Share2, CheckCircle2, XCircle, AlertTriangle } from 'lucide-react';
+import { Loader2, AlertCircle, Share2, CheckCircle2, XCircle, AlertTriangle, LogIn } from 'lucide-react';
 import { getSharedAnalysis } from '../api/collaborationApi';
-import Layout from '../components/layout/Layout';
+import { useAuth } from '../context/AuthContext';
+import CommentPanel from '../components/results/CommentPanel';
 import SectionHeader from '../components/common/SectionHeader';
 import ReliabilityGauge from '../components/common/ReliabilityGauge';
 import StatusBadge from '../components/common/StatusBadge';
@@ -11,8 +12,11 @@ import ReportComparison from '../components/results/ReportComparison';
 import ImageViewer from '../components/results/ImageViewer';
 
 export default function SharedResultsPage() {
-  const { token } = useParams();
+  const { token } = useParams(); // share-link token (not the login token)
   const navigate = useNavigate();
+  const { isAuthenticated, initializing } = useAuth();
+  const [canComment, setCanComment] = useState(false);
+  const [loginRequired, setLoginRequired] = useState(false);
   const [analysis, setAnalysis] = useState(null);
   const [sharedBy, setSharedBy] = useState(null);
   const [accessLevel, setAccessLevel] = useState('view');
@@ -21,20 +25,33 @@ export default function SharedResultsPage() {
   const [selectedClaim, setSelectedClaim] = useState(null);
 
   useEffect(() => {
+    // Wait until a saved session has been restored, so private links
+    // (shared with one account) are opened as that signed-in user (C4)
+    if (initializing) return;
+
     const fetchShared = async () => {
+      setLoading(true);
+      setError('');
+      setLoginRequired(false);
       try {
         const data = await getSharedAnalysis(token);
         setAnalysis(data.analysis);
         setSharedBy(data.sharedBy);
         setAccessLevel(data.accessLevel);
+        setCanComment(!!data.canComment);
       } catch (err) {
+        if (err.response?.data?.code === 'LOGIN_REQUIRED') {
+          setLoginRequired(true);
+        }
         setError(err.response?.data?.message || 'Unable to access this shared analysis');
       } finally {
         setLoading(false);
       }
     };
     if (token) fetchShared();
-  }, [token]);
+  }, [token, initializing, isAuthenticated]);
+
+  const goToLogin = () => navigate('/login', { state: { from: `/shared/${token}` } });
 
   if (loading) {
     return (
@@ -52,9 +69,10 @@ export default function SharedResultsPage() {
       <div className="min-h-screen bg-page flex items-center justify-center">
         <div className="text-center">
           <AlertCircle className="w-8 h-8 text-status-hallucinated mx-auto mb-3" />
-          <p className="text-sm font-medium text-text-dark">{error || 'Something went wrong'}</p>
-          <button onClick={() => navigate('/login')} className="mt-4 text-sm text-accent-teal hover:underline">
-            Go to Login
+          <p className="text-sm font-medium text-text-dark max-w-md">{error || 'Something went wrong'}</p>
+          <button onClick={goToLogin} className="mt-4 inline-flex items-center gap-1.5 text-sm text-accent-teal hover:underline">
+            <LogIn className="w-4 h-4" />
+            {loginRequired ? 'Sign in to view' : 'Go to Login'}
           </button>
         </div>
       </div>
@@ -142,7 +160,7 @@ export default function SharedResultsPage() {
               {claims.length > 0 ? (
                 <div>
                   {claims.map((claim, index) => (
-                    <ClaimRow key={claim._id || index} claim={claim} index={index} isSelected={selectedClaim === index} onSelect={setSelectedClaim} />
+                    <ClaimRow key={claim._id || index} claim={claim} index={index} isSelected={selectedClaim === index} onSelect={setSelectedClaim} canGiveFeedback={false} />
                   ))}
                 </div>
               ) : (
@@ -184,11 +202,39 @@ export default function SharedResultsPage() {
             <div className="bg-panel rounded border border-border-light overflow-hidden">
               <SectionHeader number="3" title="INTERACTIVE CORRECTION & DECISION" />
               <div className="p-3">
-                <ReportComparison originalReport={reportText} correctedReport={correctedReport} />
+                <ReportComparison
+                  originalReport={reportText}
+                  correctedReport={correctedReport}
+                  decision={analysis.clinicianDecision || null}
+                  canDecide={false}
+                  readOnlyReason="Decisions can only be recorded by the owner, not through a share link."
+                />
               </div>
             </div>
           </div>
         </div>
+
+        {/* H9 — comments for "View & Comment" links */}
+        {accessLevel === 'comment' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
+            <div className="lg:col-span-6 lg:col-start-4">
+              {canComment && isAuthenticated ? (
+                <CommentPanel analysisId={analysis._id} canPost shareToken={token} />
+              ) : (
+                <div className="bg-panel border border-border-light rounded p-4 flex items-center justify-between gap-3">
+                  <p className="text-sm text-text-medium">This link allows comments. Sign in to read and join the discussion.</p>
+                  <button
+                    onClick={goToLogin}
+                    className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold uppercase tracking-wider bg-chrome-section text-white rounded hover:bg-chrome-section-alt transition-colors shrink-0"
+                  >
+                    <LogIn className="w-3.5 h-3.5" />
+                    Sign In
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

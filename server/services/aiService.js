@@ -56,19 +56,31 @@ const callAIService = async (endpoint, body, retries = MAX_RETRIES) => {
   throw new RateLimitExhaustedError(endpoint, retries);
 };
 
-const extractClaims = async (reportText) => {
-  return callAIService('/claims/extract', { report_text: reportText });
+// `options` = { model, temperature } from the admin Model Config (H4).
+// null/undefined values are left out, so the AI service uses its own defaults.
+const withOptions = (body, options = {}) => {
+  const out = { ...body };
+  if (options.model) out.model = options.model;
+  if (typeof options.temperature === 'number') out.temperature = options.temperature;
+  return out;
 };
 
-const detectHallucinations = async (imageUrl, claims) => {
-  return callAIService('/hallucination/detect', { image_url: imageUrl, claims });
+const extractClaims = async (reportText, options) => {
+  return callAIService('/claims/extract', withOptions({ report_text: reportText }, options));
 };
 
-const checkConsistency = async (reportText) => {
-  return callAIService('/consistency/check', { report_text: reportText });
+const detectHallucinations = async (imageUrl, claims, options) => {
+  return callAIService(
+    '/hallucination/detect',
+    withOptions({ image_url: imageUrl, claims }, options)
+  );
 };
 
-const correctReport = async (reportText, flaggedClaims, violations) => {
+const checkConsistency = async (reportText, options) => {
+  return callAIService('/consistency/check', withOptions({ report_text: reportText }, options));
+};
+
+const correctReport = async (reportText, flaggedClaims, violations, options) => {
   const safeViolations = (violations || []).map((v) => ({
     findings_sentence: v.findings_sentence || v.findingsSentence || '',
     impression_sentence: v.impression_sentence || v.impressionSentence || '',
@@ -81,11 +93,17 @@ const correctReport = async (reportText, flaggedClaims, violations) => {
     explanation: c.explanation || '',
   }));
 
-  return callAIService('/correction/correct', {
-    original_report: reportText,
-    flagged_claims: safeClaims,
-    consistency_violations: safeViolations,
-  });
+  return callAIService(
+    '/correction/correct',
+    withOptions(
+      {
+        original_report: reportText,
+        flagged_claims: safeClaims,
+        consistency_violations: safeViolations,
+      },
+      options
+    )
+  );
 };
 
 module.exports = {

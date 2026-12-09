@@ -22,3 +22,17 @@ def get_client():
 
 def get_model():
     return MODEL
+
+
+def resolve_model(requested_model=None):
+    """Model chosen in the admin Model Config, or AI_MODEL from .env if none was sent."""
+    if requested_model and str(requested_model).strip():
+        return str(requested_model).strip()
+    return MODEL
+
+
+def resolve_temperature(requested_temperature, default):
+    """Temperature chosen in the admin Model Config, or this stage's own default."""
+    if requested_temperature is None:
+        return default
+    return requested_temperature

@@ -1,12 +1,13 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft, Loader2, AlertCircle, Download, Share2,
-  CheckCircle2, XCircle, AlertTriangle,
+  CheckCircle2, XCircle, AlertTriangle, Users, Info,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { getAnalysisById } from '../api/analysisApi';
-import { getFeedbackForAnalysis } from '../api/collaborationApi';
+import { getAnalysisById, updateDecision, updateAnalysisTeam } from '../api/analysisApi';
+import { getFeedbackForAnalysis, getAnnotations, createAnnotation } from '../api/collaborationApi';
+import { getMyTeams } from '../api/teamApi';
 import { exportAnalysisPdf } from '../utils/exportPdf';
 import Layout from '../components/layout/Layout';
 import SectionHeader from '../components/common/SectionHeader';
@@ -29,29 +30,42 @@ export default function ResultsPage() {
   const [selectedClaim, setSelectedClaim] = useState(null);
   const [showShareModal, setShowShareModal] = useState(false);
   const [userFeedbacks, setUserFeedbacks] = useState({});
+  const [access, setAccess] = useState(null);
+  const [annotations, setAnnotations] = useState([]);
+  const [myTeams, setMyTeams] = useState([]);
+  const [teamSaving, setTeamSaving] = useState(false);
+  const [teamError, setTeamError] = useState('');
+
+  const userId = user?._id;
+  const loadedFor = useRef(null);
 
   useEffect(() => {
     const fetchData = async () => {
       try {
         const data = await getAnalysisById(token, id);
+        const accessInfo = data.access || { role: 'owner', canWrite: true, canDecide: true, canManage: true };
         setAnalysis(data.analysis || data);
+        setAccess(accessInfo);
 
-        // Load existing feedback for this analysis
-        try {
-          const fbData = await getFeedbackForAnalysis(id);
-          const fbMap = {};
-          (fbData.feedbacks || []).forEach((fb) => {
-            if (fb.user?._id === user?._id || fb.user === user?._id) {
-              fbMap[fb.claimId] = fb.verdict;
-            }
-          });
-          setUserFeedbacks(fbMap);
-        } catch {
-          // feedback fetch is non-critical
-        }
+        // Load existing feedback (F44) and annotations (F41) — non-critical
+        const [fbData, annData, teamData] = await Promise.all([
+          getFeedbackForAnalysis(id).catch(() => null),
+          getAnnotations(id).catch(() => null),
+          accessInfo.canManage ? getMyTeams().catch(() => null) : Promise.resolve(null),
+        ]);
+
+        const fbMap = {};
+        (fbData?.feedbacks || []).forEach((fb) => {
+          if (String(fb.user?._id || fb.user) === String(userId)) {
+            fbMap[fb.claimId] = fb.verdict;
+          }
+        });
+        setUserFeedbacks(fbMap);
+        setAnnotations(annData?.annotations || []);
+        setMyTeams(teamData?.teams || []);
       } catch (err) {
         console.error('Failed to fetch analysis:', err);
-        if (err.response?.status === 401) { logout(); return; }
+        if (err.response?.status === 401) { logout({ skipServer: true }); return; }
         if (err.response?.status === 404) { setError('Analysis not found.'); }
         else { setError('Failed to load analysis. Please try again.'); }
       } finally {
@@ -59,8 +73,43 @@ export default function ResultsPage() {
       }
     };
 
-    if (token && id) fetchData();
-  }, [token, id, user, logout]);
+    // The token changes every 15 minutes (refresh); load once per analysis id
+    if (!token || !id || loadedFor.current === id) return;
+    loadedFor.current = id;
+    setLoading(true);
+    setError('');
+    setAnalysis(null);
+    fetchData();
+  }, [token, id, userId, logout]);
+
+  // H1 — Accept / Overrule & Edit / Mark as Valid
+  const handleDecision = async (decision) => {
+    const data = await updateDecision(id, decision);
+    setAnalysis(data.analysis);
+  };
+
+  // M18 — save the current clinician's annotation for one claim
+  const handleAnnotate = async (claimId, { status, note }) => {
+    const data = await createAnnotation({ analysisId: id, claimId, status, note });
+    setAnnotations((prev) => [
+      data.annotation,
+      ...prev.filter((a) => a._id !== data.annotation._id),
+    ]);
+  };
+
+  // H7 — add the analysis to a team workspace, or remove it
+  const handleTeamChange = async (teamId) => {
+    setTeamSaving(true);
+    setTeamError('');
+    try {
+      const data = await updateAnalysisTeam(id, teamId || null);
+      setAnalysis((prev) => ({ ...prev, team: data.team }));
+    } catch (err) {
+      setTeamError(err.response?.data?.message || 'Could not change the team.');
+    } finally {
+      setTeamSaving(false);
+    }
+  };
 
   if (loading) {
     return (
@@ -93,6 +142,12 @@ export default function ResultsPage() {
   const correctedReport = analysis.correctedReportText || analysis.correctedReport || '';
   const reliabilityScore = analysis.reliabilityScore ?? 0;
   const imageUrl = analysis.imageUrl || analysis.image?.url || '';
+
+  const isOwner = access?.role === 'owner';
+  const canWrite = !!access?.canWrite;
+  const canAnnotate = canWrite && ['clinician', 'admin'].includes(user?.role);
+  const currentTeamId = analysis.team?._id || analysis.team || '';
+  const annotationsFor = (claimId) => annotations.filter((a) => String(a.claimId) === String(claimId));
 
   const supportedCount = claims.filter((c) => c.verdict === 'supported').length;
   const hallucinatedCount = claims.filter((c) => c.verdict === 'hallucinated').length;
@@ -127,15 +182,27 @@ export default function ResultsPage() {
               <Download className="w-3.5 h-3.5" />
               Export PDF
             </button>
-            <button
-              onClick={() => setShowShareModal(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 border border-border-light rounded text-xs font-medium text-text-medium hover:text-text-dark hover:border-accent-teal transition-colors"
-            >
-              <Share2 className="w-3.5 h-3.5" />
-              Share
-            </button>
+            {access?.canManage && (
+              <button
+                onClick={() => setShowShareModal(true)}
+                className="flex items-center gap-1.5 px-3 py-1.5 border border-border-light rounded text-xs font-medium text-text-medium hover:text-text-dark hover:border-accent-teal transition-colors"
+              >
+                <Share2 className="w-3.5 h-3.5" />
+                Share
+              </button>
+            )}
           </div>
         </div>
+
+        {/* Who can see this analysis */}
+        {!isOwner && access && (
+          <div className="flex items-center gap-2 px-3 py-2 bg-row-selected border border-border-light rounded-sm text-xs text-text-dark">
+            <Info className="w-3.5 h-3.5 text-accent-teal shrink-0" />
+            {access.role === 'team'
+              ? `Team analysis${analysis.team?.name ? ` (${analysis.team.name})` : ''} — owned by ${analysis.user?.fullName || 'another member'}. You can comment; only the owner can record the final decision.`
+              : `Shared with you by ${analysis.user?.fullName || 'the owner'} — ${canWrite ? 'you can comment' : 'view only'}.`}
+          </div>
+        )}
 
         {/* Three-Panel Layout */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
@@ -181,6 +248,30 @@ export default function ResultsPage() {
                 <div className="pt-2 border-t border-border-light">
                   <ReliabilityGauge score={reliabilityScore} />
                 </div>
+                {/* H7 — team workspace */}
+                {isOwner && (
+                  <div className="pt-2 border-t border-border-light">
+                    <label className="flex items-center gap-1.5 text-xs font-semibold text-text-medium uppercase tracking-wide mb-1.5">
+                      <Users className="w-3 h-3" />
+                      Team Workspace
+                    </label>
+                    <select
+                      value={currentTeamId}
+                      onChange={(e) => handleTeamChange(e.target.value)}
+                      disabled={teamSaving}
+                      className="w-full px-2 py-1.5 text-xs border border-border-light rounded-sm bg-input-bg text-text-dark focus:outline-none focus:border-border-focus disabled:opacity-50"
+                    >
+                      <option value="">Private (not shared with a team)</option>
+                      {myTeams.map((t) => (
+                        <option key={t._id} value={t._id}>{t.name}</option>
+                      ))}
+                    </select>
+                    {teamError && <p className="text-xs text-status-hallucinated mt-1">{teamError}</p>}
+                    {myTeams.length === 0 && (
+                      <p className="text-[11px] text-text-light mt-1">Create or join a team on the Teams page to share analyses with it.</p>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -207,6 +298,11 @@ export default function ResultsPage() {
                       onSelect={setSelectedClaim}
                       analysisId={analysis._id}
                       userFeedback={userFeedbacks[claim._id] || null}
+                      canGiveFeedback={canWrite}
+                      annotations={annotationsFor(claim._id)}
+                      canAnnotate={canAnnotate}
+                      onAnnotate={handleAnnotate}
+                      currentUserId={user?._id}
                     />
                   ))}
                 </div>
@@ -255,7 +351,18 @@ export default function ResultsPage() {
             <div className="bg-panel rounded border border-border-light overflow-hidden">
               <SectionHeader number="3" title="INTERACTIVE CORRECTION & DECISION" />
               <div className="p-3">
-                <ReportComparison originalReport={reportText} correctedReport={correctedReport} />
+                <ReportComparison
+                  originalReport={reportText}
+                  correctedReport={correctedReport}
+                  decision={analysis.clinicianDecision || null}
+                  canDecide={!!access?.canDecide && analysis.status === 'complete'}
+                  readOnlyReason={
+                    analysis.status !== 'complete'
+                      ? 'A decision can be recorded once the analysis is complete.'
+                      : 'Only the owner of this analysis can record a decision.'
+                  }
+                  onDecide={handleDecision}
+                />
               </div>
             </div>
           </div>
@@ -264,7 +371,7 @@ export default function ResultsPage() {
         {/* Comments Section — below the three-panel grid */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
           <div className="lg:col-span-6 lg:col-start-4">
-            <CommentPanel analysisId={analysis._id} />
+            <CommentPanel analysisId={analysis._id} canPost={canWrite} />
           </div>
         </div>
       </div>

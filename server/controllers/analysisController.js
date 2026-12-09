@@ -1,15 +1,48 @@
+const mongoose = require('mongoose');
 const Analysis = require('../models/Analysis');
 const User = require('../models/User');
-const { uploadImage } = require('../services/cloudinaryService');
-const { encrypt } = require('../utils/encryption');
+const Team = require('../models/Team');
+const { uploadImage, deleteImage } = require('../services/cloudinaryService');
+const { encrypt, decrypt } = require('../utils/encryption');
 const { logAction } = require('../utils/auditLogger');
 const { runPipeline } = require('../services/pipelineService');
+const { canAccessAnalysis } = require('../utils/accessControl');
+const { serializeAnalysis } = require('../utils/serializeAnalysis');
+const { notify } = require('../utils/notify');
+
+const BYTES_PER_MB = 1024 * 1024;
+const QUOTA_WARNING_LEVELS = [95, 80]; // percent, highest first
+const MAX_FINAL_REPORT_LENGTH = 20000;
+
+// True if userId is listed in the team's members
+const isTeamMember = async (teamId, userId) => {
+  if (!mongoose.isValidObjectId(teamId)) return false;
+  return !!(await Team.exists({ _id: teamId, 'members.user': userId }));
+};
+
+// H3 — notify the user the first time an upload takes them past 80% / 95%
+const warnIfQuotaCrossed = async (userId, usedBefore, usedAfter, limitMB) => {
+  const limitBytes = limitMB * BYTES_PER_MB;
+  if (!limitBytes) return;
+  const before = (usedBefore / limitBytes) * 100;
+  const after = (usedAfter / limitBytes) * 100;
+  const level = QUOTA_WARNING_LEVELS.find((l) => before < l && after >= l);
+  if (level) {
+    await notify(
+      userId,
+      'quota_warning',
+      `You have used ${Math.floor(after)}% of your ${limitMB} MB storage quota.`,
+      '/settings'
+    );
+  }
+};
 
 // --- Create a new analysis (upload image + report text) ---
+// multipart/form-data: image (file), reportText, teamId (optional)
 const createAnalysis = async (req, res, next) => {
   try {
     // 1. Validate that a report text was provided
-    const { reportText } = req.body;
+    const { reportText, teamId } = req.body || {};
     if (!reportText || reportText.trim().length === 0) {
       return res.status(400).json({
         success: false,
@@ -25,55 +58,91 @@ const createAnalysis = async (req, res, next) => {
       });
     }
 
-    // 3. Upload the image to Cloudinary
+    // 3. Optional team (H7) — the uploader must be a member
+    let team = null;
+    if (teamId) {
+      if (!(await isTeamMember(teamId, req.user._id))) {
+        return res.status(403).json({
+          success: false,
+          message: 'You are not a member of the selected team',
+        });
+      }
+      team = teamId;
+    }
+
+    // 4. Storage quota (H3)
+    const fileBytes = req.file.size || (req.file.buffer ? req.file.buffer.length : 0);
+    const limitMB = req.user.storageQuotaLimit || 500;
+    const usedBefore = req.user.storageQuotaUsed || 0;
+    if (usedBefore + fileBytes > limitMB * BYTES_PER_MB) {
+      return res.status(413).json({
+        success: false,
+        code: 'QUOTA_EXCEEDED',
+        message: `Storage quota exceeded. You have used ${(usedBefore / BYTES_PER_MB).toFixed(1)} MB of ${limitMB} MB. Delete old analyses or ask an admin for more space.`,
+      });
+    }
+
+    // 5. Upload the image to Cloudinary
     const uploadResult = await uploadImage(req.file.buffer);
 
-    // 4. Encrypt the report text before storing
-    const encryptedReport = encrypt(reportText);
-
-    // 5. Create the Analysis document
+    // 6. Create the Analysis document (report text is stored encrypted)
     const analysis = await Analysis.create({
       user: req.user._id,
+      team,
       imageUrl: uploadResult.secure_url,
-      originalReportText: encryptedReport,
+      cloudinaryPublicId: uploadResult.public_id || null,
+      imageBytes: fileBytes,
+      originalReportText: encrypt(reportText),
       status: 'processing',
     });
 
-    // 6. Log the action
+    // 7. Count the image against the user's quota
+    const updatedUser = await User.findByIdAndUpdate(
+      req.user._id,
+      { $inc: { storageQuotaUsed: fileBytes } },
+      { returnDocument: 'after' }
+    );
+    if (updatedUser) {
+      await warnIfQuotaCrossed(req.user._id, usedBefore, updatedUser.storageQuotaUsed, limitMB);
+    }
+
+    // 8. Log the action
     await logAction({
       actionType: 'analysis_created',
       user: req.user._id,
       ipAddress: req.ip,
-      details: { analysisId: analysis._id },
+      details: { analysisId: analysis._id, team },
     });
 
-    // 7. Respond
+    // 9. Respond (both _id and id, for older client code)
     res.status(201).json({
       success: true,
       message: 'Analysis created and queued for processing',
       analysis: {
+        _id: analysis._id,
         id: analysis._id,
         imageUrl: analysis.imageUrl,
         status: analysis.status,
+        team: analysis.team,
         createdAt: analysis.createdAt,
       },
     });
-   // Trigger the AI pipeline in the background (don't await — let it run async)
+
+    // Run the AI pipeline in the background (not awaited)
     runPipeline(analysis._id).catch((err) => {
       console.error('Pipeline error:', err.message);
     });
-
-
   } catch (error) {
     next(error);
   }
 };
 
-// --- Get all analyses for the logged-in user ---
+// --- Get all analyses of the logged-in user ---
 const getMyAnalyses = async (req, res, next) => {
   try {
     const analyses = await Analysis.find({ user: req.user._id })
-      .select('-originalReportText -correctedReportText -claims -consistencyViolations')
+      .select('-originalReportText -correctedReportText -claims -consistencyViolations -clinicianDecision.finalReportText -cloudinaryPublicId')
+      .populate('team', 'name')
       .sort({ createdAt: -1 });
 
     res.status(200).json({
@@ -87,29 +156,32 @@ const getMyAnalyses = async (req, res, next) => {
 };
 
 // --- Get a single analysis with full details ---
+// The owner, members of its team, and users it was shared with can open it (H7, C5).
 const getAnalysisById = async (req, res, next) => {
   try {
-    const analysis = await Analysis.findOne({
-      _id: req.params.id,
-      user: req.user._id,
-    });
-
-    if (!analysis) {
+    const access = await canAccessAnalysis(req.user, req.params.id);
+    if (!access) {
       return res.status(404).json({
         success: false,
         message: 'Analysis not found',
       });
     }
 
-    // Decrypt the report text for display
-    const { decrypt } = require('../utils/encryption');
-    const decryptedReport = decrypt(analysis.originalReportText);
+    const { analysis, role, canWrite } = access;
+    await analysis.populate([
+      { path: 'team', select: 'name' },
+      { path: 'user', select: 'fullName email' },
+      { path: 'clinicianDecision.decidedBy', select: 'fullName' },
+    ]);
 
     res.status(200).json({
       success: true,
-      analysis: {
-        ...analysis.toObject(),
-        originalReportText: decryptedReport,
+      analysis: serializeAnalysis(analysis),
+      access: {
+        role, // 'owner' | 'team' | 'shared'
+        canWrite, // comments, feedback, annotations
+        canDecide: role === 'owner', // Accept / Overrule / Mark as Valid
+        canManage: role === 'owner', // share, delete, change team
       },
     });
   } catch (error) {
@@ -117,9 +189,144 @@ const getAnalysisById = async (req, res, next) => {
   }
 };
 
-// --- Delete an analysis ---
+// --- H1 / F10: record the clinician's decision on the AI correction ---
+// PATCH /api/analyses/:id/decision
+// Body: { action: 'accepted' | 'overruled' | 'marked_valid', finalReportText?, note? }
+//   accepted     → the AI corrected draft becomes the final report
+//   overruled    → finalReportText (the clinician's own edit) becomes the final report
+//   marked_valid → the AI flags are rejected; the original report is kept as final
+const updateDecision = async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(404).json({ success: false, message: 'Analysis not found' });
+    }
+
+    const analysis = await Analysis.findOne({ _id: req.params.id, user: req.user._id });
+    if (!analysis) {
+      return res.status(404).json({ success: false, message: 'Analysis not found' });
+    }
+
+    if (analysis.status !== 'complete') {
+      return res.status(409).json({
+        success: false,
+        message: 'A decision can only be recorded after the analysis is complete',
+      });
+    }
+
+    const { action, finalReportText, note } = req.body || {};
+    let finalText;
+
+    if (action === 'accepted') {
+      if (!analysis.correctedReportText) {
+        return res.status(400).json({
+          success: false,
+          message: 'There is no AI corrected draft to accept for this analysis',
+        });
+      }
+      finalText = analysis.correctedReportText;
+    } else if (action === 'overruled') {
+      if (typeof finalReportText !== 'string' || finalReportText.trim().length === 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'The edited report text is required',
+        });
+      }
+      finalText = finalReportText.trim();
+    } else if (action === 'marked_valid') {
+      finalText = decrypt(analysis.originalReportText);
+    } else {
+      return res.status(400).json({
+        success: false,
+        message: 'action must be accepted, overruled or marked_valid',
+      });
+    }
+
+    if (finalText.length > MAX_FINAL_REPORT_LENGTH) {
+      return res.status(400).json({
+        success: false,
+        message: `The final report is limited to ${MAX_FINAL_REPORT_LENGTH} characters`,
+      });
+    }
+
+    const previousAction = analysis.clinicianDecision?.action || null;
+    analysis.clinicianDecision = {
+      action,
+      finalReportText: encrypt(finalText),
+      note: typeof note === 'string' && note.trim() ? note.trim().slice(0, 2000) : null,
+      decidedBy: req.user._id,
+      decidedAt: new Date(),
+    };
+    await analysis.save();
+
+    await logAction({
+      actionType: 'clinician_decision',
+      user: req.user._id,
+      ipAddress: req.ip,
+      details: { analysisId: analysis._id, action, previousAction },
+    });
+
+    await analysis.populate([
+      { path: 'team', select: 'name' },
+      { path: 'user', select: 'fullName email' },
+      { path: 'clinicianDecision.decidedBy', select: 'fullName' },
+    ]);
+
+    res.status(200).json({
+      success: true,
+      message: 'Decision saved',
+      analysis: serializeAnalysis(analysis),
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// --- H7: add an analysis to a team, or remove it from its team ---
+// PATCH /api/analyses/:id/team   Body: { teamId: '<id>' | null }
+const updateAnalysisTeam = async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(404).json({ success: false, message: 'Analysis not found' });
+    }
+    const analysis = await Analysis.findOne({ _id: req.params.id, user: req.user._id });
+    if (!analysis) {
+      return res.status(404).json({ success: false, message: 'Analysis not found' });
+    }
+
+    const { teamId } = req.body || {};
+    if (teamId) {
+      if (!(await isTeamMember(teamId, req.user._id))) {
+        return res.status(403).json({
+          success: false,
+          message: 'You are not a member of the selected team',
+        });
+      }
+      analysis.team = teamId;
+    } else {
+      analysis.team = null;
+    }
+    await analysis.save();
+    await analysis.populate('team', 'name');
+
+    await logAction({
+      actionType: 'analysis_team_changed',
+      user: req.user._id,
+      ipAddress: req.ip,
+      details: { analysisId: analysis._id, teamId: teamId || null },
+    });
+
+    res.status(200).json({ success: true, team: analysis.team });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// --- Delete an analysis (owner only) ---
 const deleteAnalysis = async (req, res, next) => {
   try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(404).json({ success: false, message: 'Analysis not found' });
+    }
     const analysis = await Analysis.findOne({
       _id: req.params.id,
       user: req.user._id,
@@ -132,7 +339,17 @@ const deleteAnalysis = async (req, res, next) => {
       });
     }
 
-    await Analysis.findByIdAndDelete(req.params.id);
+    await Analysis.findByIdAndDelete(analysis._id);
+
+    // H3 — give the storage back to the user's quota (never below 0)
+    if (analysis.imageBytes > 0) {
+      await User.updateOne({ _id: req.user._id }, { $inc: { storageQuotaUsed: -analysis.imageBytes } });
+      await User.updateOne(
+        { _id: req.user._id, storageQuotaUsed: { $lt: 0 } },
+        { $set: { storageQuotaUsed: 0 } }
+      );
+    }
+    await deleteImage(analysis.cloudinaryPublicId);
 
     await logAction({
       actionType: 'analysis_deleted',
@@ -150,5 +367,11 @@ const deleteAnalysis = async (req, res, next) => {
   }
 };
 
-
-module.exports = { createAnalysis, getMyAnalyses, getAnalysisById, deleteAnalysis };
+module.exports = {
+  createAnalysis,
+  getMyAnalyses,
+  getAnalysisById,
+  updateDecision,
+  updateAnalysisTeam,
+  deleteAnalysis,
+};

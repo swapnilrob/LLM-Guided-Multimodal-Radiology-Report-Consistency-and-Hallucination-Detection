@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   Loader2,
@@ -14,13 +14,15 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { getAnalysisById } from '../api/analysisApi';
 import Layout from '../components/layout/Layout';
+import { connectSocket } from '../utils/socket';
 
-// Pipeline steps in order — these match the backend status values
+// Pipeline steps in order — the keys match the backend status values
+// ('processing' is the status right after upload, before the AI starts)
 const PIPELINE_STEPS = [
   {
-    key: 'uploading',
-    label: 'Uploading Files',
-    description: 'Uploading your chest X-ray and report to the server...',
+    key: 'processing',
+    label: 'Upload Received',
+    description: 'Your chest X-ray and report were uploaded and are queued for analysis...',
     icon: FileText,
   },
   {
@@ -54,19 +56,25 @@ export default function ProcessingPage() {
   const { token, logout } = useAuth();
   const navigate = useNavigate();
 
-  const [status, setStatus] = useState('uploading');
+  const [status, setStatus] = useState('processing');
   const [error, setError] = useState('');
   const [polling, setPolling] = useState(true);
+  const [failedStep, setFailedStep] = useState(0);
+  const lastActiveStep = useRef(0);
 
-  // Determine which step index we're on
-  const currentStepIndex = PIPELINE_STEPS.findIndex((s) => s.key === status);
+  // Determine which step index we're on. When the analysis failed, the
+  // status no longer names a step, so use the last step we saw running.
+  const statusIndex = PIPELINE_STEPS.findIndex((s) => s.key === status);
+  const currentStepIndex = status === 'failed' ? failedStep : statusIndex;
 
   // Poll the backend for status updates
   const checkStatus = useCallback(async () => {
     try {
       const data = await getAnalysisById(token, id);
       const analysis = data.analysis || data;
-      const newStatus = analysis.status || 'uploading';
+      const newStatus = analysis.status || 'processing';
+      const newIndex = PIPELINE_STEPS.findIndex((step) => step.key === newStatus);
+      if (newIndex >= 0) lastActiveStep.current = newIndex;
 
       setStatus(newStatus);
 
@@ -81,7 +89,9 @@ export default function ProcessingPage() {
       // If failed, stop polling and show error
       if (newStatus === 'failed') {
         setPolling(false);
-        setError(analysis.error || 'The analysis pipeline encountered an error.');
+        setError(analysis.errorMessage || 'The analysis pipeline encountered an error.');
+        // Remember the step that was running when it failed
+        setFailedStep(lastActiveStep.current);
       }
     } catch (err) {
       console.error('Polling error:', err);
@@ -93,18 +103,25 @@ export default function ProcessingPage() {
     }
   }, [token, id, navigate, logout]);
 
-  // Start polling every 3 seconds
+  // Check now, then every 10 seconds as a fallback. Live status changes
+  // arrive over Socket.io (analysis_status) and trigger an immediate check.
   useEffect(() => {
-    if (!polling) return;
+    if (!polling) return undefined;
 
-    // Check immediately
     checkStatus();
+    const interval = setInterval(checkStatus, 10000);
 
-    // Then check every 3 seconds
-    const interval = setInterval(checkStatus, 3000);
+    const socket = connectSocket();
+    const onStatus = (event) => {
+      if (event?.analysisId === id) checkStatus();
+    };
+    socket.on('analysis_status', onStatus);
 
-    return () => clearInterval(interval);
-  }, [polling, checkStatus]);
+    return () => {
+      clearInterval(interval);
+      socket.off('analysis_status', onStatus);
+    };
+  }, [polling, checkStatus, id]);
 
   // Calculate progress percentage
   const getProgressPercent = () => {
