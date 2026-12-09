@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react';
-import { Save, Eye, EyeOff, AlertTriangle, CheckCircle } from 'lucide-react';
+import { Save, AlertTriangle, CheckCircle, Info } from 'lucide-react';
 import { getModelConfig, updateModelConfig } from '../../api/adminApi';
 
+// '' = use AI_MODEL from ai-service/.env (the default)
 const MODELS = [
   'google/gemma-4-31b-it:free',
   'google/gemma-2-9b-it:free',
@@ -10,18 +11,18 @@ const MODELS = [
 ];
 
 export default function ModelConfig() {
+  // null means "built-in default": AI_MODEL env for the model, each stage's own
+  // temperature (0.2, correction 0.3), and no extra confidence threshold.
   const [config, setConfig] = useState({
-    aiModel:             'google/gemma-4-31b-it:free',
-    openrouterApiKey:    '',
-    temperature:         0.3,
-    confidenceThreshold: 0.5,
+    aiModel:             null,
+    temperature:         null,
+    confidenceThreshold: null,
     claimExtractionEnabled:        true,
     hallucinationDetectionEnabled: true,
     consistencyCheckEnabled:       true,
     correctionEnabled:             true,
   });
 
-  const [showKey, setShowKey] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving]   = useState(false);
   const [msg, setMsg]         = useState('');
@@ -50,10 +51,19 @@ export default function ModelConfig() {
   const handleSave = async () => {
     setSaving(true);
     try {
-      await updateModelConfig(config);
-      showMsg('Configuration saved successfully.');
-    } catch {
-      showMsg('Failed to save configuration.', true);
+      const res = await updateModelConfig({
+        aiModel: config.aiModel || null,
+        temperature: config.temperature,
+        confidenceThreshold: config.confidenceThreshold,
+        claimExtractionEnabled: config.claimExtractionEnabled,
+        hallucinationDetectionEnabled: config.hallucinationDetectionEnabled,
+        consistencyCheckEnabled: config.consistencyCheckEnabled,
+        correctionEnabled: config.correctionEnabled,
+      });
+      if (res.data.data) setConfig((prev) => ({ ...prev, ...res.data.data }));
+      showMsg('Configuration saved. New analyses will use these settings.');
+    } catch (err) {
+      showMsg(err.response?.data?.message || 'Failed to save configuration.', true);
     } finally {
       setSaving(false);
     }
@@ -90,11 +100,14 @@ export default function ModelConfig() {
           </div>
           <label className="block text-xs font-semibold text-text-medium uppercase tracking-wide mb-1">Active Model</label>
           <select
-            value={config.aiModel}
-            onChange={(e) => setConfig({ ...config, aiModel: e.target.value })}
+            value={config.aiModel || ''}
+            onChange={(e) => setConfig({ ...config, aiModel: e.target.value || null })}
             className="w-full max-w-lg px-3 py-2 text-sm border border-border-light bg-input text-text-dark focus:outline-none focus:border-border-focus"
           >
-            {MODELS.map((m) => (<option key={m} value={m}>{m}</option>))}
+            <option value="">Server default (AI_MODEL in ai-service/.env)</option>
+            {[...new Set([...MODELS, ...(config.aiModel ? [config.aiModel] : [])])].map((m) => (
+              <option key={m} value={m}>{m}</option>
+            ))}
           </select>
         </div>
 
@@ -102,19 +115,11 @@ export default function ModelConfig() {
           <div className="bg-chrome-section px-3 py-1.5 mb-3">
             <span className="text-white text-xs font-semibold uppercase tracking-wide">API Credentials</span>
           </div>
-          <label className="block text-xs font-semibold text-text-medium uppercase tracking-wide mb-1">OpenRouter API Key</label>
-          <div className="relative max-w-lg">
-            <input
-              type={showKey ? 'text' : 'password'}
-              value={config.openrouterApiKey}
-              onChange={(e) => setConfig({ ...config, openrouterApiKey: e.target.value })}
-              placeholder="sk-or-v1-..."
-              className="w-full px-3 py-2 pr-10 text-sm border border-border-light bg-input text-text-dark focus:outline-none focus:border-border-focus font-mono"
-            />
-            <button onClick={() => setShowKey(!showKey)} className="absolute right-3 top-1/2 -translate-y-1/2 text-text-light hover:text-text-dark">
-              {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-            </button>
-          </div>
+          <p className="flex items-start gap-2 text-sm text-text-medium max-w-lg">
+            <Info className="w-4 h-4 mt-0.5 shrink-0 text-accent-teal" />
+            The OpenRouter API key is kept only in <span className="font-mono">ai-service/.env</span> (OPENROUTER_API_KEY).
+            It is never stored in the database or shown in the browser.
+          </p>
         </div>
 
         <div>
@@ -123,18 +128,43 @@ export default function ModelConfig() {
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-lg">
             <div>
-              <label className="block text-xs font-semibold text-text-medium uppercase tracking-wide mb-1">Temperature: {config.temperature}</label>
-              <input type="range" min="0" max="1" step="0.05" value={config.temperature}
+              <label className="flex items-center gap-2 text-xs text-text-medium mb-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={config.temperature === null}
+                  onChange={(e) => setConfig({ ...config, temperature: e.target.checked ? null : 0.2 })}
+                />
+                Use stage defaults (0.2, correction 0.3)
+              </label>
+              <label className="block text-xs font-semibold text-text-medium uppercase tracking-wide mb-1">
+                Temperature: {config.temperature === null ? 'default' : config.temperature}
+              </label>
+              <input type="range" min="0" max="1" step="0.05" value={config.temperature ?? 0.2}
+                disabled={config.temperature === null}
                 onChange={(e) => setConfig({ ...config, temperature: parseFloat(e.target.value) })}
-                className="w-full" />
+                className="w-full disabled:opacity-40" />
               <div className="flex justify-between text-xs text-text-light mt-1"><span>0 (precise)</span><span>1 (creative)</span></div>
             </div>
             <div>
-              <label className="block text-xs font-semibold text-text-medium uppercase tracking-wide mb-1">Confidence Threshold: {config.confidenceThreshold}</label>
-              <input type="range" min="0" max="1" step="0.05" value={config.confidenceThreshold}
+              <label className="flex items-center gap-2 text-xs text-text-medium mb-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={config.confidenceThreshold === null}
+                  onChange={(e) => setConfig({ ...config, confidenceThreshold: e.target.checked ? null : 0.5 })}
+                />
+                Off (only non-supported claims are corrected)
+              </label>
+              <label className="block text-xs font-semibold text-text-medium uppercase tracking-wide mb-1">
+                Confidence Threshold: {config.confidenceThreshold === null ? 'off' : config.confidenceThreshold}
+              </label>
+              <input type="range" min="0" max="1" step="0.05" value={config.confidenceThreshold ?? 0.5}
+                disabled={config.confidenceThreshold === null}
                 onChange={(e) => setConfig({ ...config, confidenceThreshold: parseFloat(e.target.value) })}
-                className="w-full" />
+                className="w-full disabled:opacity-40" />
               <div className="flex justify-between text-xs text-text-light mt-1"><span>0 (lenient)</span><span>1 (strict)</span></div>
+              <p className="text-xs text-text-light mt-1">
+                A "supported" claim is also sent for correction when its confidence (100 − risk score) is below this value.
+              </p>
             </div>
           </div>
         </div>
@@ -161,6 +191,10 @@ export default function ModelConfig() {
             ))}
           </div>
         </div>
+
+        <p className="text-xs text-text-light">
+          Turning off Claim Extraction splits the report into sentences instead. Turning off Hallucination Detection marks every claim "uncertain".
+        </p>
 
         <div className="flex justify-end pt-2 border-t border-border-light">
           <button onClick={handleSave} disabled={saving}

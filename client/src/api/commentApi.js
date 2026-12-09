@@ -1,12 +1,15 @@
 import API from './axios';
 
-export const createComment = async (data) => {
-  const res = await API.post('/comments', data);
+// shareToken: token of a public "view & comment" link the user opened (H9)
+const shareHeaders = (shareToken) => (shareToken ? { headers: { 'x-share-token': shareToken } } : {});
+
+export const createComment = async (data, shareToken) => {
+  const res = await API.post('/comments', data, shareHeaders(shareToken));
   return res.data;
 };
 
-export const getComments = async (analysisId) => {
-  const res = await API.get(`/comments/${analysisId}`);
+export const getComments = async (analysisId, shareToken) => {
+  const res = await API.get(`/comments/${analysisId}`, shareHeaders(shareToken));
   return res.data;
 };
 

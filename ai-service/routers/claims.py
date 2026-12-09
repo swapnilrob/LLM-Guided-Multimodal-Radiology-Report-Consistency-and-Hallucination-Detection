@@ -1,6 +1,6 @@
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
-from routers.gemini_client import get_client, get_model
+from pydantic import BaseModel, Field
+from routers.gemini_client import get_client, resolve_model, resolve_temperature
 import json
 import re
 
@@ -9,6 +9,9 @@ router = APIRouter(prefix="/claims", tags=["Claims"])
 
 class ClaimExtractionRequest(BaseModel):
     report_text: str
+    # Optional overrides from the admin Model Config (sent by the Node pipeline)
+    model: str | None = None
+    temperature: float | None = Field(default=None, ge=0, le=1)
 
 
 class Claim(BaseModel):
@@ -57,7 +60,7 @@ Return ONLY a valid JSON object in this exact format, with no additional text:
 async def extract_claims(request: ClaimExtractionRequest):
     try:
         client = get_client()
-        model = get_model()
+        model = resolve_model(request.model)
 
         response = client.chat.completions.create(
             model=model,
@@ -65,7 +68,7 @@ async def extract_claims(request: ClaimExtractionRequest):
                 {"role": "system", "content": CLAIM_EXTRACTION_PROMPT},
                 {"role": "user", "content": f"Radiology Report:\n{request.report_text}"}
             ],
-            temperature=0.2,
+            temperature=resolve_temperature(request.temperature, 0.2),
         )
 
         raw_text = response.choices[0].message.content.strip()

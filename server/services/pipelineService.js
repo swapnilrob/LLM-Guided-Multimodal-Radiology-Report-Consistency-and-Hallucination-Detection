@@ -1,5 +1,8 @@
 const Analysis = require('../models/Analysis');
+const ModelConfig = require('../models/ModelConfig');
 const { decrypt } = require('../utils/encryption');
+const { notify } = require('../utils/notify');
+const { getIO, userRoom } = require('../utils/realtime');
 const {
   extractClaims,
   detectHallucinations,
@@ -58,6 +61,59 @@ const computeReliabilityScore = (verdicts, violationCount) => {
 };
 
 /**
+ * Fallback used when claim extraction is switched off in Model Config:
+ * every sentence of the report becomes one claim, so the later stages
+ * still have something to verify.
+ */
+const splitIntoSentenceClaims = (reportText) =>
+  reportText
+    .replace(/^\s*(findings|impression)\s*:\s*/gim, '')
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length > 3)
+    .map((text) => ({ text, anatomical_region: null }));
+
+/**
+ * Decides which claims are sent to the correction step.
+ * Claims whose verdict is not "supported" are always sent. If an admin set a
+ * confidence threshold, a "supported" claim is also sent when its confidence
+ * (100 - riskScore) is below threshold × 100.
+ */
+const selectFlaggedClaims = (verdicts, confidenceThreshold) =>
+  verdicts.filter((v) => {
+    if (v.verdict !== 'supported') return true;
+    if (typeof confidenceThreshold !== 'number' || typeof v.risk_score !== 'number') return false;
+    return 100 - v.risk_score < confidenceThreshold * 100;
+  });
+
+// Loads the admin Model Config (H4). Falls back to defaults if it cannot be read.
+const loadConfig = async () => {
+  try {
+    return (await ModelConfig.getConfig()) || {};
+  } catch (error) {
+    console.error('[Pipeline] Could not load model config, using defaults:', error.message);
+    return {};
+  }
+};
+
+// Tells the owner's open browser tabs that the status changed
+const emitStatus = (analysis) => {
+  const io = getIO();
+  if (io) {
+    io.to(userRoom(analysis.user)).emit('analysis_status', {
+      analysisId: String(analysis._id),
+      status: analysis.status,
+    });
+  }
+};
+
+const setStatus = async (analysis, status) => {
+  analysis.status = status;
+  await analysis.save();
+  emitStatus(analysis);
+};
+
+/**
  * Runs the full analysis pipeline on a given Analysis document.
  * Updates the document's status at each stage.
  */
@@ -68,25 +124,52 @@ const runPipeline = async (analysisId) => {
     analysis = await Analysis.findById(analysisId);
     if (!analysis) throw new Error('Analysis not found');
 
-    // --- Step 1: Extract claims ---
-    analysis.status = 'extracting_claims';
-    await analysis.save();
+    const config = await loadConfig();
+    const aiOptions = {
+      model: config.aiModel || null,
+      temperature: typeof config.temperature === 'number' ? config.temperature : null,
+    };
+    const enabled = (key) => config[key] !== false;
 
     const reportText = decrypt(analysis.originalReportText);
-    const claimsResult = await runWithRestart('extractClaims', () =>
-      extractClaims(reportText)
-    );
+
+    // --- Step 1: Extract claims ---
+    await setStatus(analysis, 'extracting_claims');
+
+    let claims;
+    if (enabled('claimExtractionEnabled')) {
+      const claimsResult = await runWithRestart('extractClaims', () =>
+        extractClaims(reportText, aiOptions)
+      );
+      claims = claimsResult.claims || [];
+    } else {
+      claims = splitIntoSentenceClaims(reportText);
+    }
 
     // --- Step 2: Detect hallucinations ---
-    analysis.status = 'detecting_hallucinations';
-    await analysis.save();
+    await setStatus(analysis, 'detecting_hallucinations');
 
-    const hallucinationResult = await runWithRestart('detectHallucinations', () =>
-      detectHallucinations(analysis.imageUrl, claimsResult.claims)
-    );
+    let verdicts;
+    if (enabled('hallucinationDetectionEnabled') && claims.length > 0) {
+      const hallucinationResult = await runWithRestart('detectHallucinations', () =>
+        detectHallucinations(analysis.imageUrl, claims, aiOptions)
+      );
+      verdicts = hallucinationResult.verdicts || [];
+    } else {
+      verdicts = claims.map((c) => ({
+        text: c.text,
+        anatomical_region: c.anatomical_region || null,
+        verdict: 'uncertain',
+        risk_score: null,
+        explanation: enabled('hallucinationDetectionEnabled')
+          ? null
+          : 'Hallucination detection is switched off in Model Config.',
+        bounding_box: null,
+      }));
+    }
 
     // Map verdicts to the claim schema format
-    analysis.claims = hallucinationResult.verdicts.map((v) => ({
+    analysis.claims = verdicts.map((v) => ({
       text: v.text,
       anatomicalRegion: v.anatomical_region || null,
       verdict: v.verdict,
@@ -105,46 +188,51 @@ const runPipeline = async (analysisId) => {
     await analysis.save();
 
     // --- Step 3: Check consistency ---
-    analysis.status = 'checking_consistency';
-    await analysis.save();
+    await setStatus(analysis, 'checking_consistency');
 
-    const consistencyResult = await runWithRestart('checkConsistency', () =>
-      checkConsistency(reportText)
-    );
+    let violations = [];
+    if (enabled('consistencyCheckEnabled')) {
+      const consistencyResult = await runWithRestart('checkConsistency', () =>
+        checkConsistency(reportText, aiOptions)
+      );
+      violations = consistencyResult.violations || [];
+    }
 
-    analysis.consistencyViolations = consistencyResult.violations.map((v) => ({
+    analysis.consistencyViolations = violations.map((v) => ({
       findingsSentence: v.findings_sentence,
       impressionSentence: v.impression_sentence,
       explanation: v.explanation,
     }));
     await analysis.save();
 
-    // --- Step 4: Compute reliability score ---
-    analysis.reliabilityScore = computeReliabilityScore(
-      hallucinationResult.verdicts,
-      consistencyResult.violation_count
-    );
+    // --- Step 4: Compute reliability score, then generate the corrected report ---
+    await setStatus(analysis, 'generating_correction');
+
+    analysis.reliabilityScore = computeReliabilityScore(verdicts, violations.length);
     await analysis.save();
 
-    // --- Step 5: Generate corrected report ---
-    const flaggedClaims = hallucinationResult.verdicts
-      .filter((v) => v.verdict !== 'supported')
-      .map((v) => ({
-        text: v.text,
-        verdict: v.verdict,
-        explanation: v.explanation,
-      }));
+    const flaggedClaims = selectFlaggedClaims(verdicts, config.confidenceThreshold).map((v) => ({
+      text: v.text,
+      verdict: v.verdict,
+      explanation: v.explanation,
+    }));
 
-    if (flaggedClaims.length > 0 || consistencyResult.violation_count > 0) {
+    if (enabled('correctionEnabled') && (flaggedClaims.length > 0 || violations.length > 0)) {
       const correctionResult = await runWithRestart('correctReport', () =>
-        correctReport(reportText, flaggedClaims, consistencyResult.violations)
+        correctReport(reportText, flaggedClaims, violations, aiOptions)
       );
       analysis.correctedReportText = correctionResult.corrected_report;
     }
 
     // --- Done ---
-    analysis.status = 'complete';
-    await analysis.save();
+    await setStatus(analysis, 'complete');
+
+    await notify(
+      analysis.user,
+      'analysis_complete',
+      `Your analysis is complete. Reliability score: ${analysis.reliabilityScore ?? '—'}.`,
+      `/results/${analysis._id}`
+    );
 
     console.log(`Pipeline complete for analysis ${analysisId}`);
     return analysis;
@@ -152,13 +240,27 @@ const runPipeline = async (analysisId) => {
     console.error(`Pipeline failed for analysis ${analysisId}:`, error.message);
 
     if (analysis) {
-      analysis.status = 'failed';
       analysis.errorMessage = error.message;
-      await analysis.save();
+      try {
+        await setStatus(analysis, 'failed');
+      } catch (saveError) {
+        console.error('[Pipeline] Could not save failed status:', saveError.message);
+      }
+      await notify(
+        analysis.user,
+        'analysis_failed',
+        'Your analysis could not be completed. Open it to see the error and try again.',
+        `/processing/${analysis._id}`
+      );
     }
 
     throw error;
   }
 };
 
-module.exports = { runPipeline, computeReliabilityScore };
+module.exports = {
+  runPipeline,
+  computeReliabilityScore,
+  selectFlaggedClaims,
+  splitIntoSentenceClaims,
+};

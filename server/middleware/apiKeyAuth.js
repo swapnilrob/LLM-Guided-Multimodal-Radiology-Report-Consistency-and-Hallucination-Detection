@@ -38,11 +38,17 @@ const authenticateApiKey = async (req, res, next) => {
     }
 
     // Get the user
-    const user = await User.findById(apiKey.user).select('-password');
+    const user = await User.findById(apiKey.user);
     if (!user) {
       return res.status(401).json({
         success: false,
         message: 'API key owner not found.',
+      });
+    }
+    if (user.accountStatus !== 'active') {
+      return res.status(403).json({
+        success: false,
+        message: 'The account that owns this API key is not active.',
       });
     }
 

@@ -26,3 +26,20 @@ const uploadImage = (fileBuffer, folder = 'radiology-xrays') => {
 };
 
 module.exports = { uploadImage };
+/**
+ * Deletes an image from Cloudinary. Never throws — a failed clean-up must not
+ * block deleting the analysis itself.
+ * @param {string} publicId - Cloudinary public_id saved with the analysis
+ */
+const deleteImage = async (publicId) => {
+  if (!publicId) return false;
+  try {
+    await cloudinary.uploader.destroy(publicId, { resource_type: 'image' });
+    return true;
+  } catch (error) {
+    console.error('Failed to delete Cloudinary image:', error.message);
+    return false;
+  }
+};
+
+module.exports.deleteImage = deleteImage;

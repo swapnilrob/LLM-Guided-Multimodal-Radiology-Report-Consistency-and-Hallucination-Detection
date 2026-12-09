@@ -41,7 +41,6 @@ const shareSchema = new mongoose.Schema(
   }
 );
 
-shareSchema.index({ token: 1 });
 shareSchema.index({ analysis: 1 });
 shareSchema.index({ sharedWith: 1 });
 

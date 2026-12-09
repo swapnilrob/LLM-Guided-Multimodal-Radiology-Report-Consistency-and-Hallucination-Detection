@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { HardDrive, AlertTriangle, RefreshCw, Save } from 'lucide-react';
+import { AlertTriangle, RefreshCw, Save } from 'lucide-react';
 import { getAllUsers, updateUserQuota } from '../../api/adminApi';
 
 const QUOTA_LIMIT_MB = 500;
@@ -39,15 +39,19 @@ export default function QuotaManagement() {
   useEffect(() => { fetchUsers(); }, []);
 
   const handleQuotaSave = async (userId) => {
-    const newQuota = editing[userId];
-    if (!newQuota) return;
+    const newQuota = parseInt(editing[userId], 10);
+    if (!Number.isInteger(newQuota) || newQuota < 1) {
+      showMsg('Enter a whole number of MB (1 or more).');
+      return;
+    }
     try {
-      await updateUserQuota(userId, parseInt(newQuota));
-      setUsers((prev) => prev.map((u) => u._id === userId ? { ...u, storageQuotaLimit: parseInt(newQuota) } : u));
+      const res = await updateUserQuota(userId, newQuota);
+      const saved = res.data?.data?.storageQuotaLimit ?? newQuota;
+      setUsers((prev) => prev.map((u) => u._id === userId ? { ...u, storageQuotaLimit: saved } : u));
       setEditing((prev) => { const e = { ...prev }; delete e[userId]; return e; });
       showMsg('Quota updated successfully.');
-    } catch {
-      showMsg('Failed to update quota.');
+    } catch (err) {
+      showMsg(err.response?.data?.message || 'Failed to update quota.');
     }
   };
 
@@ -103,7 +107,7 @@ export default function QuotaManagement() {
                     <td className="px-4 py-3">
                       <input
                         type="number"
-                        min="50" max="5000"
+                        min="1" max="100000"
                         value={editing[u._id] ?? limitMB}
                         onChange={(e) => setEditing({ ...editing, [u._id]: e.target.value })}
                         className="w-24 px-2 py-1 text-sm border border-border-light bg-input text-text-dark focus:outline-none focus:border-border-focus"

@@ -57,6 +57,37 @@ const consistencyViolationSchema = new mongoose.Schema(
   { _id: true }
 );
 
+// H1 / F10 — the clinician's final decision on the AI correction.
+// finalReportText is stored encrypted, like originalReportText.
+const clinicianDecisionSchema = new mongoose.Schema(
+  {
+    action: {
+      type: String,
+      enum: ['accepted', 'overruled', 'marked_valid'],
+      required: true,
+    },
+    finalReportText: {
+      type: String,
+      required: true,
+    },
+    note: {
+      type: String,
+      default: null,
+      maxlength: 2000,
+    },
+    decidedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+    },
+    decidedAt: {
+      type: Date,
+      default: Date.now,
+    },
+  },
+  { _id: false }
+);
+
 const analysisSchema = new mongoose.Schema(
   {
     user: {
@@ -64,9 +95,26 @@ const analysisSchema = new mongoose.Schema(
       ref: 'User',
       required: true,
     },
+    // H7 — optional team workspace this analysis is shared with
+    team: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Team',
+      default: null,
+    },
     imageUrl: {
       type: String,
       required: true,
+    },
+    // Cloudinary public_id, so the image can be removed when the analysis is deleted
+    cloudinaryPublicId: {
+      type: String,
+      default: null,
+    },
+    // H3 — size of the uploaded image in bytes (counted against the user's quota)
+    imageBytes: {
+      type: Number,
+      default: 0,
+      min: 0,
     },
     originalReportText: {
       type: String,
@@ -84,6 +132,10 @@ const analysisSchema = new mongoose.Schema(
       type: String,
       default: null,
     },
+    clinicianDecision: {
+      type: clinicianDecisionSchema,
+      default: null,
+    },
     status: {
       type: String,
       enum: [
@@ -91,6 +143,7 @@ const analysisSchema = new mongoose.Schema(
         'extracting_claims',
         'detecting_hallucinations',
         'checking_consistency',
+        'generating_correction',
         'complete',
         'failed',
       ],
@@ -107,5 +160,6 @@ const analysisSchema = new mongoose.Schema(
 );
 
 analysisSchema.index({ user: 1, createdAt: -1 });
+analysisSchema.index({ team: 1, createdAt: -1 });
 
 module.exports = mongoose.model('Analysis', analysisSchema);

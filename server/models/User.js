@@ -17,6 +17,7 @@ const userSchema = new mongoose.Schema(
     password: {
       type: String,
       required: true,
+      select: false, // never returned unless a query asks for '+password'
     },
     role: {
       type: String,
@@ -30,10 +31,19 @@ const userSchema = new mongoose.Schema(
     twoFactorSecret: {
       type: String,
       default: null,
+      select: false, // never returned unless a query asks for '+twoFactorSecret'
     },
+    // Bytes of X-ray images currently stored for this user
     storageQuotaUsed: {
       type: Number,
       default: 0,
+      min: 0,
+    },
+    // Storage limit in MB (set by an admin in the Quota panel)
+    storageQuotaLimit: {
+      type: Number,
+      default: 500,
+      min: 1,
     },
     accountStatus: {
       type: String,
@@ -47,6 +57,22 @@ const userSchema = new mongoose.Schema(
   },
   {
     timestamps: true,
+    // Extra safety net: even if a query selects them, these two fields are
+    // removed whenever a user document is turned into JSON for a response.
+    toJSON: {
+      transform(doc, ret) {
+        delete ret.password;
+        delete ret.twoFactorSecret;
+        return ret;
+      },
+    },
+    toObject: {
+      transform(doc, ret) {
+        delete ret.password;
+        delete ret.twoFactorSecret;
+        return ret;
+      },
+    },
   }
 );
 

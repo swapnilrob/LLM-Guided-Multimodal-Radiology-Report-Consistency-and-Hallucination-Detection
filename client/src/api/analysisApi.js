@@ -33,4 +33,16 @@ export const deleteAnalysis = async (token, id) => {
     headers: { Authorization: `Bearer ${token}` },
   });
   return response.data;
-}; 
+};
+// PATCH /api/analyses/:id/decision — Accept / Overrule & Edit / Mark as Valid (H1)
+// action: 'accepted' | 'overruled' | 'marked_valid'
+export const updateDecision = async (id, { action, finalReportText, note }) => {
+  const response = await API.patch(`/analyses/${id}/decision`, { action, finalReportText, note });
+  return response.data;
+};
+
+// PATCH /api/analyses/:id/team — add to a team workspace, or remove (teamId null) (H7)
+export const updateAnalysisTeam = async (id, teamId) => {
+  const response = await API.patch(`/analyses/${id}/team`, { teamId: teamId || null });
+  return response.data;
+};

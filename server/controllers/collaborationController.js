@@ -1,18 +1,23 @@
 const crypto = require('crypto');
+const mongoose = require('mongoose');
 const Analysis = require('../models/Analysis');
 const Share = require('../models/Share');
 const Feedback = require('../models/Feedback');
 const Annotation = require('../models/Annotation');
 const User = require('../models/User');
 const { logAction } = require('../utils/auditLogger');
-const { decrypt } = require('../utils/encryption');
+const { requireAnalysisAccess } = require('../utils/accessControl');
+const { notify } = require('../utils/notify');
+const { serializeAnalysis } = require('../utils/serializeAnalysis');
+
+const getShareToken = (req) => req.headers['x-share-token'] || (req.body || {}).shareToken || null;
 
 // ===================== F40 — REPORT SHARING =====================
 
 // POST /api/collaboration/share
 const shareAnalysis = async (req, res, next) => {
   try {
-    const { analysisId, sharedWithEmail, accessLevel, expiryDays } = req.body;
+    const { analysisId, sharedWithEmail, accessLevel, expiryDays } = req.body || {};
 
     // Validate
     if (!analysisId) {
@@ -20,6 +25,9 @@ const shareAnalysis = async (req, res, next) => {
     }
 
     // Verify the analysis belongs to the current user
+    if (!mongoose.isValidObjectId(analysisId)) {
+      return res.status(404).json({ success: false, message: 'Analysis not found' });
+    }
     const analysis = await Analysis.findOne({ _id: analysisId, user: req.user._id });
     if (!analysis) {
       return res.status(404).json({ success: false, message: 'Analysis not found' });
@@ -28,7 +36,7 @@ const shareAnalysis = async (req, res, next) => {
     // If an email was provided, find that user
     let sharedWithUser = null;
     if (sharedWithEmail) {
-      sharedWithUser = await User.findOne({ email: sharedWithEmail.toLowerCase() });
+      sharedWithUser = await User.findOne({ email: String(sharedWithEmail).toLowerCase().trim() });
       if (!sharedWithUser) {
         return res.status(404).json({ success: false, message: 'User not found with that email' });
       }
@@ -41,7 +49,7 @@ const shareAnalysis = async (req, res, next) => {
     const token = crypto.randomBytes(32).toString('hex');
 
     // Calculate expiry (default 7 days)
-    const days = [1, 7, 30].includes(expiryDays) ? expiryDays : 7;
+    const days = [1, 7, 30].includes(Number(expiryDays)) ? Number(expiryDays) : 7;
     const expiresAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
 
     const share = await Share.create({
@@ -60,6 +68,15 @@ const shareAnalysis = async (req, res, next) => {
       details: { analysisId, sharedWithEmail, accessLevel: share.accessLevel, expiryDays: days },
     });
 
+    if (sharedWithUser) {
+      await notify(
+        sharedWithUser._id,
+        'report_shared',
+        `${req.user.fullName} shared an analysis with you (${share.accessLevel === 'comment' ? 'view & comment' : 'view only'}).`,
+        `/shared/${token}`
+      );
+    }
+
     res.status(201).json({
       success: true,
       share: {
@@ -76,9 +93,11 @@ const shareAnalysis = async (req, res, next) => {
 };
 
 // GET /api/collaboration/shared/:token — access a shared analysis
+// Uses optionalAuth: anyone with the token can open a public link, but a link
+// made for one person (sharedWith) requires that person to be signed in (C4).
 const getSharedAnalysis = async (req, res, next) => {
   try {
-    const share = await Share.findOne({ token: req.params.token })
+    const share = await Share.findOne({ token: String(req.params.token) })
       .populate('sharedBy', 'fullName email');
 
     if (!share) {
@@ -93,9 +112,19 @@ const getSharedAnalysis = async (req, res, next) => {
       return res.status(403).json({ success: false, message: 'This share link has expired' });
     }
 
-    // If share is restricted to a specific user, check auth
-    if (share.sharedWith && req.user && !share.sharedWith.equals(req.user._id) && !share.sharedBy._id.equals(req.user._id)) {
-      return res.status(403).json({ success: false, message: 'You do not have access to this shared analysis' });
+    // Link made for one specific user — require that user (or the owner who shared it)
+    if (share.sharedWith) {
+      if (!req.user) {
+        return res.status(401).json({
+          success: false,
+          code: 'LOGIN_REQUIRED',
+          message: 'This analysis was shared with a specific account. Please sign in to view it.',
+        });
+      }
+      const sharedById = share.sharedBy?._id || share.sharedBy;
+      if (!share.sharedWith.equals(req.user._id) && !sharedById.equals(req.user._id)) {
+        return res.status(403).json({ success: false, message: 'You do not have access to this shared analysis' });
+      }
     }
 
     const analysis = await Analysis.findById(share.analysis);
@@ -103,17 +132,13 @@ const getSharedAnalysis = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Analysis no longer exists' });
     }
 
-    // Decrypt the report text
-    const decryptedReport = decrypt(analysis.originalReportText);
-
     res.status(200).json({
       success: true,
       accessLevel: share.accessLevel,
+      // Commenting needs a signed-in user (comments are stored with their author)
+      canComment: share.accessLevel === 'comment' && !!req.user,
       sharedBy: share.sharedBy,
-      analysis: {
-        ...analysis.toObject(),
-        originalReportText: decryptedReport,
-      },
+      analysis: serializeAnalysis(analysis, { includeOwner: false }),
     });
   } catch (error) {
     next(error);
@@ -123,6 +148,9 @@ const getSharedAnalysis = async (req, res, next) => {
 // GET /api/collaboration/shares/:analysisId — list all shares for an analysis
 const getSharesForAnalysis = async (req, res, next) => {
   try {
+    if (!mongoose.isValidObjectId(req.params.analysisId)) {
+      return res.status(404).json({ success: false, message: 'Analysis not found' });
+    }
     const analysis = await Analysis.findOne({ _id: req.params.analysisId, user: req.user._id });
     if (!analysis) {
       return res.status(404).json({ success: false, message: 'Analysis not found' });
@@ -141,6 +169,9 @@ const getSharesForAnalysis = async (req, res, next) => {
 // PATCH /api/collaboration/share/:shareId/revoke
 const revokeShare = async (req, res, next) => {
   try {
+    if (!mongoose.isValidObjectId(req.params.shareId)) {
+      return res.status(404).json({ success: false, message: 'Share not found' });
+    }
     const share = await Share.findById(req.params.shareId);
     if (!share) {
       return res.status(404).json({ success: false, message: 'Share not found' });
@@ -183,7 +214,7 @@ const getSharedWithMe = async (req, res, next) => {
 // POST /api/collaboration/feedback
 const submitFeedback = async (req, res, next) => {
   try {
-    const { analysisId, claimId, verdict, correctionText } = req.body;
+    const { analysisId, claimId, verdict, correctionText } = req.body || {};
 
     if (!analysisId || !claimId || !verdict) {
       return res.status(400).json({ success: false, message: 'analysisId, claimId, and verdict are required' });
@@ -193,10 +224,15 @@ const submitFeedback = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'verdict must be thumbs_up or thumbs_down' });
     }
 
-    // Check that the analysis exists
-    const analysis = await Analysis.findById(analysisId);
-    if (!analysis) {
-      return res.status(404).json({ success: false, message: 'Analysis not found' });
+    // C5 — only users who may write to this analysis can rate its verdicts
+    const access = await requireAnalysisAccess(req, res, analysisId, {
+      write: true,
+      shareToken: getShareToken(req),
+    });
+    if (!access) return;
+
+    if (!access.analysis.claims.id(claimId)) {
+      return res.status(404).json({ success: false, message: 'Claim not found in this analysis' });
     }
 
     // Upsert — one feedback per user per claim
@@ -207,9 +243,9 @@ const submitFeedback = async (req, res, next) => {
         claimId,
         user: req.user._id,
         verdict,
-        correctionText: correctionText || null,
+        correctionText: correctionText ? String(correctionText).slice(0, 2000) : null,
       },
-      { upsert: true, new: true, runValidators: true }
+      { upsert: true, returnDocument: 'after', runValidators: true }
     );
 
     res.status(200).json({ success: true, feedback });
@@ -221,7 +257,13 @@ const submitFeedback = async (req, res, next) => {
 // GET /api/collaboration/feedback/:analysisId — get all feedback for an analysis
 const getFeedback = async (req, res, next) => {
   try {
-    const feedbacks = await Feedback.find({ analysis: req.params.analysisId })
+    const access = await requireAnalysisAccess(req, res, req.params.analysisId, {
+      shareToken: getShareToken(req),
+      select: 'user team',
+    });
+    if (!access) return;
+
+    const feedbacks = await Feedback.find({ analysis: access.analysis._id })
       .populate('user', 'fullName email')
       .sort({ createdAt: -1 });
 
@@ -236,7 +278,7 @@ const getFeedback = async (req, res, next) => {
 // POST /api/collaboration/annotations
 const createAnnotation = async (req, res, next) => {
   try {
-    const { analysisId, claimId, status, note } = req.body;
+    const { analysisId, claimId, status, note } = req.body || {};
 
     if (!analysisId || !claimId || !status) {
       return res.status(400).json({ success: false, message: 'analysisId, claimId, and status are required' });
@@ -246,9 +288,15 @@ const createAnnotation = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'status must be confirmed, dismissed, or needs_review' });
     }
 
-    const analysis = await Analysis.findById(analysisId);
-    if (!analysis) {
-      return res.status(404).json({ success: false, message: 'Analysis not found' });
+    // C5 — the clinician must have write access to this analysis
+    const access = await requireAnalysisAccess(req, res, analysisId, {
+      write: true,
+      shareToken: getShareToken(req),
+    });
+    if (!access) return;
+
+    if (!access.analysis.claims.id(claimId)) {
+      return res.status(404).json({ success: false, message: 'Claim not found in this analysis' });
     }
 
     // Upsert — one annotation per clinician per claim
@@ -259,10 +307,10 @@ const createAnnotation = async (req, res, next) => {
         claimId,
         clinician: req.user._id,
         status,
-        note: note || null,
+        note: note ? String(note).slice(0, 2000) : null,
       },
-      { upsert: true, new: true, runValidators: true }
-    );
+      { upsert: true, returnDocument: 'after', runValidators: true }
+    ).populate('clinician', 'fullName email role');
 
     res.status(200).json({ success: true, annotation });
   } catch (error) {
@@ -273,8 +321,14 @@ const createAnnotation = async (req, res, next) => {
 // GET /api/collaboration/annotations/:analysisId
 const getAnnotations = async (req, res, next) => {
   try {
-    const annotations = await Annotation.find({ analysis: req.params.analysisId })
-      .populate('clinician', 'fullName email')
+    const access = await requireAnalysisAccess(req, res, req.params.analysisId, {
+      shareToken: getShareToken(req),
+      select: 'user team',
+    });
+    if (!access) return;
+
+    const annotations = await Annotation.find({ analysis: access.analysis._id })
+      .populate('clinician', 'fullName email role')
       .sort({ createdAt: -1 });
 
     res.status(200).json({ success: true, annotations });

@@ -1,7 +1,9 @@
 import AdminPage from './pages/AdminPage';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { Loader2 } from 'lucide-react';
 import { ThemeProvider } from './context/ThemeContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { NotificationProvider } from './context/NotificationContext';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
 import DashboardPage from './pages/DashboardPage';
@@ -16,11 +18,24 @@ import SharedResultsPage from './pages/SharedResultsPage';
 import TeamsPage from './pages/TeamsPage';
 
 // ── Protected Route wrapper ──
+// Waits while a previous session is being restored (H2), then sends signed-out
+// users to the login page and remembers where they wanted to go.
 function ProtectedRoute({ children }) {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, initializing, signedOutByUser } = useAuth();
+  const location = useLocation();
+
+  if (initializing) {
+    return (
+      <div className="min-h-screen bg-page flex items-center justify-center">
+        <Loader2 className="w-6 h-6 text-accent-teal animate-spin" />
+      </div>
+    );
+  }
 
   if (!isAuthenticated) {
-    return <Navigate to="/login" replace />;
+    // After an explicit sign-out, don't send the next user back to this page
+    const state = signedOutByUser ? undefined : { from: location.pathname + location.search };
+    return <Navigate to="/login" replace state={state} />;
   }
 
   return children;
@@ -31,6 +46,7 @@ function App() {
   return (
     <ThemeProvider>
       <AuthProvider>
+        <NotificationProvider>
         <BrowserRouter>
           <Routes>
             {/* Public routes */}
@@ -119,6 +135,7 @@ function App() {
             />
           </Routes>
         </BrowserRouter>
+        </NotificationProvider>
       </AuthProvider>
     </ThemeProvider>
   );

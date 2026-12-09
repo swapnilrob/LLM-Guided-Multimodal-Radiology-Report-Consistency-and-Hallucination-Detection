@@ -4,9 +4,14 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { createComment, getComments, deleteComment } from '../../api/commentApi';
-import { connectSocket, disconnectSocket } from '../../utils/socket';
+import { getSocket, joinAnalysisRoom } from '../../utils/socket';
 
-export default function CommentPanel({ analysisId, claimId, onClose }) {
+/**
+ * Props:
+ *   canPost     false = read-only (view-only share)
+ *   shareToken  token of the public "view & comment" link the user opened (H9)
+ */
+export default function CommentPanel({ analysisId, claimId, onClose, canPost = true, shareToken = null }) {
   const { user } = useAuth();
   const [comments, setComments] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -15,44 +20,47 @@ export default function CommentPanel({ analysisId, claimId, onClose }) {
   const [submitting, setSubmitting] = useState(false);
   const bottomRef = useRef(null);
 
+  const [postError, setPostError] = useState('');
+
   useEffect(() => {
+    let active = true;
+    const matchesClaim = (c) => !claimId || String(c.claimId) === String(claimId) || c.claimId === null;
+
     const fetchComments = async () => {
       try {
-        const data = await getComments(analysisId);
-        let filtered = data.comments || [];
-        if (claimId) {
-          filtered = filtered.filter((c) => c.claimId === claimId || c.claimId === null);
-        }
-        setComments(filtered);
+        const data = await getComments(analysisId, shareToken);
+        if (active) setComments((data.comments || []).filter(matchesClaim));
       } catch {
-        setComments([]);
+        if (active) setComments([]);
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     };
 
     fetchComments();
 
-    // Connect socket and join room
-    const socket = connectSocket();
-    socket.emit('join_analysis', analysisId);
+    // Live updates — the server only lets authorised sockets join this room
+    const leaveRoom = joinAnalysisRoom(analysisId, shareToken);
+    const socket = getSocket();
 
-    socket.on('new_comment', (comment) => {
-      if (!claimId || comment.claimId === claimId || comment.claimId === null) {
-        setComments((prev) => [...prev, comment]);
-      }
-    });
-
-    socket.on('delete_comment', ({ commentId }) => {
+    const onNew = (comment) => {
+      if (!matchesClaim(comment)) return;
+      setComments((prev) => (prev.some((c) => c._id === comment._id) ? prev : [...prev, comment]));
+    };
+    const onDelete = ({ commentId }) => {
       setComments((prev) => prev.filter((c) => c._id !== commentId));
-    });
+    };
+
+    socket.on('new_comment', onNew);
+    socket.on('delete_comment', onDelete);
 
     return () => {
-      socket.emit('leave_analysis', analysisId);
-      socket.off('new_comment');
-      socket.off('delete_comment');
+      active = false;
+      leaveRoom();
+      socket.off('new_comment', onNew);
+      socket.off('delete_comment', onDelete);
     };
-  }, [analysisId, claimId]);
+  }, [analysisId, claimId, shareToken]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -60,19 +68,27 @@ export default function CommentPanel({ analysisId, claimId, onClose }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!text.trim() || submitting) return;
+    if (!text.trim() || submitting || !canPost) return;
     setSubmitting(true);
+    setPostError('');
     try {
-      await createComment({
-        analysisId,
-        claimId: claimId || null,
-        text: text.trim(),
-        parentComment: replyTo?._id || null,
-      });
+      const data = await createComment(
+        {
+          analysisId,
+          claimId: claimId || null,
+          text: text.trim(),
+          parentComment: replyTo?._id || null,
+        },
+        shareToken
+      );
+      // Show it at once (the socket event is ignored if it arrives later)
+      if (data?.comment) {
+        setComments((prev) => (prev.some((c) => c._id === data.comment._id) ? prev : [...prev, data.comment]));
+      }
       setText('');
       setReplyTo(null);
     } catch (err) {
-      console.error('Failed to post comment:', err);
+      setPostError(err.response?.data?.message || 'Failed to post comment.');
     } finally {
       setSubmitting(false);
     }
@@ -81,6 +97,7 @@ export default function CommentPanel({ analysisId, claimId, onClose }) {
   const handleDelete = async (commentId) => {
     try {
       await deleteComment(commentId);
+      setComments((prev) => prev.filter((c) => c._id !== commentId && (c.parentComment?._id || c.parentComment) !== commentId));
     } catch (err) {
       console.error('Failed to delete comment:', err);
     }
@@ -119,6 +136,7 @@ export default function CommentPanel({ analysisId, claimId, onClose }) {
               </div>
               <p className="text-sm text-text-dark mt-0.5 leading-relaxed">{comment.text}</p>
               <div className="flex items-center gap-2 mt-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                {canPost && (
                 <button
                   onClick={() => setReplyTo(comment)}
                   className="flex items-center gap-1 text-xs text-text-light hover:text-accent-teal transition-colors"
@@ -126,6 +144,7 @@ export default function CommentPanel({ analysisId, claimId, onClose }) {
                   <Reply className="w-3 h-3" />
                   Reply
                 </button>
+                )}
                 {isOwn && (
                   <button
                     onClick={() => handleDelete(comment._id)}
@@ -190,22 +209,32 @@ export default function CommentPanel({ analysisId, claimId, onClose }) {
       )}
 
       {/* Input */}
-      <form onSubmit={handleSubmit} className="flex items-center gap-2 px-3 py-2.5 border-t border-border-light">
-        <input
-          type="text"
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          placeholder="Write a comment..."
-          className="flex-1 px-3 py-1.5 text-sm border border-border-light rounded bg-input-bg text-text-dark placeholder-text-light focus:outline-none focus:border-border-focus"
-        />
-        <button
-          type="submit"
-          disabled={!text.trim() || submitting}
-          className="p-2 bg-chrome-section text-white rounded hover:bg-chrome-section-alt transition-colors disabled:opacity-50"
-        >
-          {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-        </button>
-      </form>
+      {canPost ? (
+        <form onSubmit={handleSubmit} className="border-t border-border-light">
+          {postError && <p className="px-3 pt-2 text-xs text-status-hallucinated">{postError}</p>}
+          <div className="flex items-center gap-2 px-3 py-2.5">
+            <input
+              type="text"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              maxLength={5000}
+              placeholder="Write a comment..."
+              className="flex-1 px-3 py-1.5 text-sm border border-border-light rounded bg-input-bg text-text-dark placeholder-text-light focus:outline-none focus:border-border-focus"
+            />
+            <button
+              type="submit"
+              disabled={!text.trim() || submitting}
+              className="p-2 bg-chrome-section text-white rounded hover:bg-chrome-section-alt transition-colors disabled:opacity-50"
+            >
+              {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+            </button>
+          </div>
+        </form>
+      ) : (
+        <p className="px-3 py-2.5 border-t border-border-light text-xs text-text-light">
+          You have view-only access, so you cannot comment.
+        </p>
+      )}
     </div>
   );
 }

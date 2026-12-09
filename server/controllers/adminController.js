@@ -3,14 +3,23 @@ const AuditLog = require('../models/AuditLog');
 const Analysis = require('../models/Analysis');
 const Session = require('../models/Session');
 const Announcement = require('../models/Announcement');
+const ModelConfig = require('../models/ModelConfig');
 const { logAction } = require('../utils/auditLogger');
-const os = require('os');
+const { notifyMany } = require('../utils/notify');
+const { getIO, disconnectUserSockets } = require('../utils/realtime');
+
+const ROLES = ['general_user', 'clinician', 'admin'];
+const isSelf = (req) => String(req.params.id) === String(req.user._id);
 
 // ── F32 — System Metrics ────────────────────────────────────
 const getMetrics = async (req, res, next) => {
   try {
     const totalUsers      = await User.countDocuments();
-    const activeSessions  = await Session.countDocuments();
+    // Sessions that are not revoked and were used in the last 7 days
+    const activeSessions  = await Session.countDocuments({
+      revoked: false,
+      lastActive: { $gte: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000) },
+    });
     const totalAnalyses   = await Analysis.countDocuments();
 
     // Analyses created today
@@ -59,6 +68,8 @@ const getMetrics = async (req, res, next) => {
   }
 };
 
+const escapeRegex = (text) => String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 // ── F33 — Get All Users ─────────────────────────────────────
 const getAllUsers = async (req, res, next) => {
   try {
@@ -67,14 +78,13 @@ const getAllUsers = async (req, res, next) => {
     const query = {};
     if (search) {
       query.$or = [
-        { fullName: { $regex: search, $options: 'i' } },
-        { email:    { $regex: search, $options: 'i' } },
+        { fullName: { $regex: escapeRegex(search), $options: 'i' } },
+        { email:    { $regex: escapeRegex(search), $options: 'i' } },
       ];
     }
 
-    const users = await User.find(query)
-      .select('-password -twoFactorSecret')
-      .sort({ createdAt: -1 });
+    // password and twoFactorSecret are never selected (select: false in the schema)
+    const users = await User.find(query).sort({ createdAt: -1 });
 
     res.status(200).json({ success: true, data: users });
   } catch (error) {
@@ -85,21 +95,27 @@ const getAllUsers = async (req, res, next) => {
 // ── F33 — Update User Role ──────────────────────────────────
 const updateUserRole = async (req, res, next) => {
   try {
-    const { role } = req.body;
-    const allowedRoles = ['general_user', 'clinician', 'admin'];
+    const { role } = req.body || {};
 
-    if (!allowedRoles.includes(role)) {
+    if (!ROLES.includes(role)) {
       return res.status(400).json({
         success: false,
         message: 'Invalid role. Must be general_user, clinician, or admin',
       });
     }
 
+    if (isSelf(req) && role !== 'admin') {
+      return res.status(400).json({
+        success: false,
+        message: 'You cannot remove your own admin role',
+      });
+    }
+
     const user = await User.findByIdAndUpdate(
       req.params.id,
       { role },
-      { new: true }
-    ).select('-password');
+      { returnDocument: 'after', runValidators: true }
+    );
 
     if (!user) {
       return res.status(404).json({ success: false, message: 'User not found' });
@@ -121,6 +137,10 @@ const updateUserRole = async (req, res, next) => {
 // ── F33 — Suspend / Unsuspend User ──────────────────────────
 const suspendUser = async (req, res, next) => {
   try {
+    if (isSelf(req)) {
+      return res.status(400).json({ success: false, message: 'You cannot suspend your own account' });
+    }
+
     const user = await User.findById(req.params.id);
     if (!user) {
       return res.status(404).json({ success: false, message: 'User not found' });
@@ -130,6 +150,12 @@ const suspendUser = async (req, res, next) => {
     const newStatus = user.accountStatus === 'active' ? 'suspended' : 'active';
     user.accountStatus = newStatus;
     await user.save();
+
+    // C6 — a suspended user is signed out everywhere immediately
+    if (newStatus === 'suspended') {
+      await Session.updateMany({ user: user._id, revoked: false }, { $set: { revoked: true } });
+      await disconnectUserSockets(user._id);
+    }
 
     await logAction({
       actionType: 'user_suspended',
@@ -151,10 +177,18 @@ const suspendUser = async (req, res, next) => {
 // ── F33 — Delete User ───────────────────────────────────────
 const deleteUser = async (req, res, next) => {
   try {
+    if (isSelf(req)) {
+      return res.status(400).json({ success: false, message: 'You cannot delete your own account here' });
+    }
+
     const user = await User.findByIdAndDelete(req.params.id);
     if (!user) {
       return res.status(404).json({ success: false, message: 'User not found' });
     }
+
+    // C6 — end all of the deleted user's sessions
+    await Session.updateMany({ user: user._id, revoked: false }, { $set: { revoked: true } });
+    await disconnectUserSockets(user._id);
 
     await logAction({
       actionType: 'user_deleted',
@@ -210,22 +244,57 @@ const getAnnouncements = async (req, res, next) => {
 };
 
 // ── F37 — Create Announcement ───────────────────────────────
+// Body: { title, body, targetRoles?: string[], scheduledDisplayDate?, expiryDate? }
+// (the older fields targetRole: 'all'|role and expiresAt are also accepted)
 const createAnnouncement = async (req, res, next) => {
   try {
-    const { title, body, targetRole, expiresAt } = req.body;
+    const { title, body } = req.body || {};
 
-    if (!title || !body) {
+    if (!title || !String(title).trim() || !body || !String(body).trim()) {
       return res.status(400).json({
         success: false,
         message: 'Title and body are required',
       });
     }
 
+    // Target roles — empty list means everyone
+    let targetRoles = req.body.targetRoles;
+    if (!Array.isArray(targetRoles)) {
+      const single = req.body.targetRole;
+      targetRoles = single && single !== 'all' ? [single] : [];
+    }
+    targetRoles = [...new Set(targetRoles)];
+    if (targetRoles.some((r) => !ROLES.includes(r))) {
+      return res.status(400).json({ success: false, message: 'Invalid target role' });
+    }
+
+    const parseDate = (value) => {
+      if (!value) return null;
+      const d = new Date(value);
+      return Number.isNaN(d.getTime()) ? undefined : d;
+    };
+    const scheduledDisplayDate = parseDate(req.body.scheduledDisplayDate) ?? new Date();
+    let expiryDate = parseDate(req.body.expiryDate ?? req.body.expiresAt);
+    if (scheduledDisplayDate === undefined || expiryDate === undefined) {
+      return res.status(400).json({ success: false, message: 'Invalid date' });
+    }
+    if (!expiryDate) {
+      // Default: visible for 7 days
+      expiryDate = new Date(scheduledDisplayDate.getTime() + 7 * 24 * 60 * 60 * 1000);
+    }
+    if (expiryDate <= scheduledDisplayDate) {
+      return res.status(400).json({
+        success: false,
+        message: 'The expiry date must be after the display date',
+      });
+    }
+
     const announcement = await Announcement.create({
-      title,
-      body,
-      targetRole: targetRole || 'all',
-      expiresAt: expiresAt || null,
+      title: String(title).trim(),
+      body: String(body).trim(),
+      targetRoles,
+      scheduledDisplayDate,
+      expiryDate,
       createdBy: req.user._id,
     });
 
@@ -233,8 +302,23 @@ const createAnnouncement = async (req, res, next) => {
       actionType: 'announcement_created',
       user: req.user._id,
       ipAddress: req.ip,
-      details: { title },
+      details: { title: announcement.title, targetRoles },
     });
+
+    // H5/H6 — if it is already live, notify the targeted users now
+    if (scheduledDisplayDate <= new Date()) {
+      const filter = { accountStatus: 'active' };
+      if (targetRoles.length > 0) filter.role = { $in: targetRoles };
+      const recipients = await User.find(filter).select('_id').lean();
+      await notifyMany(
+        recipients.map((u) => u._id),
+        'announcement',
+        `Announcement: ${announcement.title}`,
+        null
+      );
+      const io = getIO();
+      if (io) io.emit('announcement', { id: announcement._id });
+    }
 
     res.status(201).json({ success: true, data: announcement });
   } catch (error) {
@@ -262,19 +346,21 @@ const deleteAnnouncement = async (req, res, next) => {
   }
 };
 // ── F34 — Model Config ──────────────────────────────────────
-let modelConfigCache = {
-  aiModel: 'google/gemma-4-31b-it:free',
-  temperature: 0.3,
-  confidenceThreshold: 0.5,
-  claimExtractionEnabled: true,
-  hallucinationDetectionEnabled: true,
-  consistencyCheckEnabled: true,
-  correctionEnabled: true,
-};
+// Stored in the ModelConfig collection and read by the pipeline on every run.
+const MODEL_CONFIG_FIELDS = [
+  'aiModel',
+  'temperature',
+  'confidenceThreshold',
+  'claimExtractionEnabled',
+  'hallucinationDetectionEnabled',
+  'consistencyCheckEnabled',
+  'correctionEnabled',
+];
 
 const getModelConfig = async (req, res, next) => {
   try {
-    res.status(200).json({ success: true, data: modelConfigCache });
+    const config = await ModelConfig.getConfig();
+    res.status(200).json({ success: true, data: config });
   } catch (error) {
     next(error);
   }
@@ -282,26 +368,88 @@ const getModelConfig = async (req, res, next) => {
 
 const updateModelConfig = async (req, res, next) => {
   try {
-    modelConfigCache = { ...modelConfigCache, ...req.body };
-    res.status(200).json({ success: true, data: modelConfigCache });
+    const body = req.body || {};
+    const update = {};
+
+    for (const field of MODEL_CONFIG_FIELDS) {
+      if (!(field in body)) continue;
+      const value = body[field];
+
+      if (field === 'aiModel') {
+        if (value === null || value === '') {
+          update.aiModel = null;
+        } else if (typeof value === 'string' && value.trim().length > 0 && value.length <= 200) {
+          update.aiModel = value.trim();
+        } else {
+          return res.status(400).json({ success: false, message: 'Invalid model name' });
+        }
+      } else if (field === 'temperature' || field === 'confidenceThreshold') {
+        if (value === null || value === '') {
+          update[field] = null;
+        } else {
+          const num = Number(value);
+          if (!Number.isFinite(num) || num < 0 || num > 1) {
+            return res.status(400).json({ success: false, message: `${field} must be between 0 and 1` });
+          }
+          update[field] = num;
+        }
+      } else {
+        if (typeof value !== 'boolean') {
+          return res.status(400).json({ success: false, message: `${field} must be true or false` });
+        }
+        update[field] = value;
+      }
+    }
+
+    update.updatedBy = req.user._id;
+
+    const config = await ModelConfig.findOneAndUpdate(
+      { key: 'global' },
+      { $set: update, $setOnInsert: { key: 'global' } },
+      { upsert: true, returnDocument: 'after', runValidators: true, setDefaultsOnInsert: true }
+    ).lean();
+
+    await logAction({
+      actionType: 'model_config_updated',
+      user: req.user._id,
+      ipAddress: req.ip,
+      details: Object.fromEntries(Object.entries(update).filter(([k]) => k !== 'updatedBy')),
+    });
+
+    res.status(200).json({ success: true, data: config });
   } catch (error) {
     next(error);
   }
 };
 
 // ── F36 — Update User Quota ─────────────────────────────────
+// Body: { quotaMB } — new storage limit in MB
 const updateUserQuota = async (req, res, next) => {
   try {
-    const { quotaMB } = req.body;
+    const quotaMB = Number((req.body || {}).quotaMB);
+    if (!Number.isInteger(quotaMB) || quotaMB < 1 || quotaMB > 100000) {
+      return res.status(400).json({
+        success: false,
+        message: 'quotaMB must be a whole number between 1 and 100000',
+      });
+    }
+
     const user = await User.findByIdAndUpdate(
       req.params.id,
       { storageQuotaLimit: quotaMB },
-      { new: true }
-    ).select('-password');
+      { returnDocument: 'after', runValidators: true }
+    );
 
     if (!user) {
       return res.status(404).json({ success: false, message: 'User not found' });
     }
+
+    await logAction({
+      actionType: 'quota_updated',
+      user: req.user._id,
+      ipAddress: req.ip,
+      details: { targetUser: req.params.id, quotaMB },
+    });
 
     res.status(200).json({ success: true, data: user });
   } catch (error) {

@@ -1,12 +1,36 @@
 import { useState, useEffect, useRef } from 'react';
-import { Bell, X, CheckCircle2, AlertTriangle, Info, FileText } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import {
+  Bell, X, CheckCircle2, AlertTriangle, Info, FileText, MessageSquare, Share2, HardDrive, Megaphone, Monitor,
+} from 'lucide-react';
+import { useNotifications } from '../../context/NotificationContext';
+
+const formatTime = (date) => {
+  if (!date) return '';
+  const diff = Math.floor((Date.now() - new Date(date).getTime()) / 1000);
+  if (diff < 60) return 'just now';
+  if (diff < 3600) return `${Math.floor(diff / 60)} min ago`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)} h ago`;
+  return new Date(date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+};
+
+const TITLES = {
+  analysis_complete: 'Analysis complete',
+  analysis_failed: 'Analysis failed',
+  report_shared: 'Report shared with you',
+  new_comment: 'New comment',
+  announcement: 'Announcement',
+  quota_warning: 'Storage almost full',
+  new_device: 'New sign-in',
+  batch_complete: 'Batch complete',
+};
 
 export default function NotificationDropdown() {
   const [open, setOpen] = useState(false);
-  const [notifications, setNotifications] = useState([]);
   const dropdownRef = useRef(null);
-
-  const unreadCount = notifications.filter((n) => !n.read).length;
+  const navigate = useNavigate();
+  const { notifications, unreadCount, markAllRead, markRead, removeNotification, clearAll } =
+    useNotifications();
 
   useEffect(() => {
     const handleClickOutside = (e) => {
@@ -20,29 +44,38 @@ export default function NotificationDropdown() {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [open]);
 
+  // Mark everything as read shortly after the list is opened
   useEffect(() => {
     if (open && unreadCount > 0) {
-      const timer = setTimeout(() => {
-        setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
-      }, 1500);
+      const timer = setTimeout(() => markAllRead(), 1500);
       return () => clearTimeout(timer);
     }
-  }, [open, unreadCount]);
+    return undefined;
+  }, [open, unreadCount, markAllRead]);
 
   const dismiss = (id, e) => {
     e.stopPropagation();
-    setNotifications((prev) => prev.filter((n) => n.id !== id));
+    removeNotification(id);
   };
 
-  const clearAll = () => {
-    setNotifications([]);
+  const openNotification = (n) => {
+    markRead(n._id);
+    if (n.link) {
+      setOpen(false);
+      navigate(n.link);
+    }
   };
 
   const getIcon = (type) => {
     switch (type) {
-      case 'success': return <CheckCircle2 className="w-4 h-4 text-status-verified shrink-0" />;
-      case 'warning': return <AlertTriangle className="w-4 h-4 text-status-mismatch shrink-0" />;
-      case 'info': return <Info className="w-4 h-4 text-accent-teal shrink-0" />;
+      case 'analysis_complete': return <CheckCircle2 className="w-4 h-4 text-status-verified shrink-0" />;
+      case 'analysis_failed': return <AlertTriangle className="w-4 h-4 text-status-hallucinated shrink-0" />;
+      case 'quota_warning': return <HardDrive className="w-4 h-4 text-status-mismatch shrink-0" />;
+      case 'new_comment': return <MessageSquare className="w-4 h-4 text-accent-teal shrink-0" />;
+      case 'report_shared': return <Share2 className="w-4 h-4 text-accent-teal shrink-0" />;
+      case 'announcement': return <Megaphone className="w-4 h-4 text-accent-teal shrink-0" />;
+      case 'new_device': return <Monitor className="w-4 h-4 text-status-mismatch shrink-0" />;
+      case 'batch_complete': return <Info className="w-4 h-4 text-accent-teal shrink-0" />;
       default: return <FileText className="w-4 h-4 text-text-medium shrink-0" />;
     }
   };
@@ -56,8 +89,8 @@ export default function NotificationDropdown() {
         <Bell className="w-4 h-4" />
         <span className="text-xs tracking-wider font-semibold">NOTIFICATIONS</span>
         {unreadCount > 0 && (
-          <span className="absolute -top-1 left-3 bg-red-500 text-white text-[10px] rounded-full w-4 h-4 flex items-center justify-center">
-            {unreadCount}
+          <span className="absolute -top-1 left-3 bg-red-500 text-white text-[10px] rounded-full min-w-4 h-4 px-1 flex items-center justify-center">
+            {unreadCount > 99 ? '99+' : unreadCount}
           </span>
         )}
       </button>
@@ -80,19 +113,25 @@ export default function NotificationDropdown() {
             ) : (
               notifications.map((notification) => (
                 <div
-                  key={notification.id}
+                  key={notification._id}
+                  onClick={() => openNotification(notification)}
                   className={`flex items-start gap-3 px-4 py-3 border-b border-border-light transition-colors
-                             ${notification.read ? 'bg-panel' : 'bg-row-selected'}`}
+                             ${notification.link ? 'cursor-pointer hover:bg-row-hover' : ''}
+                             ${notification.isRead ? 'bg-panel' : 'bg-row-selected'}`}
                 >
                   <div className="mt-0.5">{getIcon(notification.type)}</div>
                   <div className="flex-1 min-w-0">
-                    <p className={`text-xs font-semibold ${notification.read ? 'text-text-medium' : 'text-text-dark'}`}>
-                      {notification.title}
+                    <p className={`text-xs font-semibold ${notification.isRead ? 'text-text-medium' : 'text-text-dark'}`}>
+                      {TITLES[notification.type] || 'Notification'}
                     </p>
                     <p className="text-xs text-text-medium mt-0.5 leading-relaxed">{notification.message}</p>
-                    <p className="text-[10px] text-text-light mt-1">{notification.time}</p>
+                    <p className="text-[10px] text-text-light mt-1">{formatTime(notification.createdAt)}</p>
                   </div>
-                  <button onClick={(e) => dismiss(notification.id, e)} className="text-text-light hover:text-text-medium transition-colors shrink-0">
+                  <button
+                    onClick={(e) => dismiss(notification._id, e)}
+                    className="text-text-light hover:text-text-medium transition-colors shrink-0"
+                    title="Dismiss"
+                  >
                     <X className="w-3 h-3" />
                   </button>
                 </div>

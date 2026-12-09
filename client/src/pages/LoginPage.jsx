@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useState, useEffect } from 'react';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { Eye, EyeOff, ShieldCheck } from 'lucide-react';
 import { loginUser } from '../api/authApi';
 import { useAuth } from '../context/AuthContext';
@@ -15,8 +15,20 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
 
   // ── hooks ──
-  const { login } = useAuth();           // from AuthContext — saves user + token
+  const { login, isAuthenticated, initializing } = useAuth(); // from AuthContext — saves user + token
   const navigate = useNavigate();         // from React Router — redirects to another page
+  const location = useLocation();
+
+  // Where to go after signing in (set by ProtectedRoute / share links)
+  const from = location.state?.from || '/';
+  const notice = location.state?.notice || '';
+
+  // Already signed in (e.g. session restored after a refresh) — skip the form
+  useEffect(() => {
+    if (!initializing && isAuthenticated) {
+      navigate(from, { replace: true });
+    }
+  }, [initializing, isAuthenticated, from, navigate]);
 
   // ── form submit handler ──
   const handleSubmit = async (e) => {
@@ -42,6 +54,7 @@ export default function LoginPage() {
           state: {
             tempToken: data.tempToken,
             email: email,
+            from,
           },
         });
         return;
@@ -50,8 +63,8 @@ export default function LoginPage() {
       // Success! Save the user and token in AuthContext
       login(data.user, data.accessToken);
 
-      // Redirect to the dashboard
-      navigate('/');
+      // Go back to the page the user wanted (dashboard by default)
+      navigate(from, { replace: true });
     } catch (err) {
       // Show the error message from the backend, or a generic one
       const message =
@@ -78,6 +91,13 @@ export default function LoginPage() {
             Sign in to your account
           </p>
         </div>
+
+        {/* ── Notice (e.g. sign-in expired) ── */}
+        {notice && !error && (
+          <div className="mb-4 p-3 bg-row-selected border border-accent-teal-light rounded text-text-dark text-sm">
+            {notice}
+          </div>
+        )}
 
         {/* ── Error message ── */}
         {error && (

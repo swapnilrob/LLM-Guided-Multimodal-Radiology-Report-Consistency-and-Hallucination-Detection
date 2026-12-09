@@ -1,13 +1,20 @@
 const crypto = require('crypto');
+const mongoose = require('mongoose');
 const Team = require('../models/Team');
 const Analysis = require('../models/Analysis');
-const User = require('../models/User');
-const { decrypt } = require('../utils/encryption');
+
+const invalidTeamId = (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.teamId)) {
+    res.status(404).json({ success: false, message: 'Team not found' });
+    return true;
+  }
+  return false;
+};
 
 // POST /api/teams — create a new team
 const createTeam = async (req, res, next) => {
   try {
-    const { name } = req.body;
+    const { name } = (req.body || {});
 
     if (!name || name.trim().length === 0) {
       return res.status(400).json({ success: false, message: 'Team name is required' });
@@ -46,13 +53,13 @@ const createTeam = async (req, res, next) => {
 // POST /api/teams/join — join a team via invite code
 const joinTeam = async (req, res, next) => {
   try {
-    const { inviteCode } = req.body;
+    const { inviteCode } = (req.body || {});
 
     if (!inviteCode) {
       return res.status(400).json({ success: false, message: 'Invite code is required' });
     }
 
-    const team = await Team.findOne({ inviteCode });
+    const team = await Team.findOne({ inviteCode: String(inviteCode).trim() });
     if (!team) {
       return res.status(404).json({ success: false, message: 'Invalid invite code' });
     }
@@ -91,6 +98,7 @@ const getMyTeams = async (req, res, next) => {
 // GET /api/teams/:teamId — get single team details
 const getTeamById = async (req, res, next) => {
   try {
+    if (invalidTeamId(req, res)) return;
     const team = await Team.findById(req.params.teamId)
       .populate('members.user', 'fullName email role')
       .populate('workspaceAdmin', 'fullName email');
@@ -100,7 +108,7 @@ const getTeamById = async (req, res, next) => {
     }
 
     const isMember = team.members.some(
-      (m) => m.user._id.toString() === req.user._id.toString()
+      (m) => m.user && m.user._id.toString() === req.user._id.toString()
     );
     if (!isMember) {
       return res.status(403).json({ success: false, message: 'You are not a member of this team' });
@@ -112,9 +120,12 @@ const getTeamById = async (req, res, next) => {
   }
 };
 
-// GET /api/teams/:teamId/analyses — get analyses from all team members
+// GET /api/teams/:teamId/analyses — analyses that were added to this team (H7)
+// Only analyses whose owner chose this team are listed; personal analyses of
+// members stay private.
 const getTeamAnalyses = async (req, res, next) => {
   try {
+    if (invalidTeamId(req, res)) return;
     const team = await Team.findById(req.params.teamId);
     if (!team) {
       return res.status(404).json({ success: false, message: 'Team not found' });
@@ -127,13 +138,11 @@ const getTeamAnalyses = async (req, res, next) => {
       return res.status(403).json({ success: false, message: 'You are not a member of this team' });
     }
 
-    const memberIds = team.members.map((m) => m.user);
-
-    const analyses = await Analysis.find({ user: { $in: memberIds } })
+    const analyses = await Analysis.find({ team: team._id })
       .populate('user', 'fullName email')
       .select('user imageUrl reliabilityScore status createdAt claims')
       .sort({ createdAt: -1 })
-      .limit(50);
+      .limit(100);
 
     // Add claim count without sending full claim data
     const result = analyses.map((a) => ({
@@ -155,6 +164,7 @@ const getTeamAnalyses = async (req, res, next) => {
 // DELETE /api/teams/:teamId/members/:userId — remove a member (admin only)
 const removeMember = async (req, res, next) => {
   try {
+    if (invalidTeamId(req, res)) return;
     const team = await Team.findById(req.params.teamId);
     if (!team) {
       return res.status(404).json({ success: false, message: 'Team not found' });
@@ -178,6 +188,14 @@ const removeMember = async (req, res, next) => {
     );
     await team.save();
 
+    // The removed member's analyses are no longer shared with this team
+    if (mongoose.isValidObjectId(req.params.userId)) {
+      await Analysis.updateMany(
+        { team: team._id, user: req.params.userId },
+        { $set: { team: null } }
+      );
+    }
+
     res.status(200).json({ success: true, message: 'Member removed' });
   } catch (error) {
     next(error);
@@ -187,6 +205,7 @@ const removeMember = async (req, res, next) => {
 // PATCH /api/teams/:teamId/leave — current user leaves the team
 const leaveTeam = async (req, res, next) => {
   try {
+    if (invalidTeamId(req, res)) return;
     const team = await Team.findById(req.params.teamId);
     if (!team) {
       return res.status(404).json({ success: false, message: 'Team not found' });
@@ -200,6 +219,12 @@ const leaveTeam = async (req, res, next) => {
       (m) => m.user.toString() !== req.user._id.toString()
     );
     await team.save();
+
+    // Your analyses are no longer shared with a team you left
+    await Analysis.updateMany(
+      { team: team._id, user: req.user._id },
+      { $set: { team: null } }
+    );
 
     res.status(200).json({ success: true, message: 'Left the team' });
   } catch (error) {

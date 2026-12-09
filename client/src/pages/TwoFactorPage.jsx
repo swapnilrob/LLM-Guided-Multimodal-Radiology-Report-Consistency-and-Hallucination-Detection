@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { ShieldCheck, AlertCircle, Loader2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import API from '../api/axios';
+import { verifyTwoFactorLogin } from '../api/authApi';
 
 export default function TwoFactorPage() {
   const navigate = useNavigate();
@@ -12,6 +12,7 @@ export default function TwoFactorPage() {
   // Get the temporary token passed from the login page
   const tempToken = location.state?.tempToken || '';
   const userEmail = location.state?.email || '';
+  const from = location.state?.from || '/';
 
   // ── State for the 6 digit inputs ──
   const [digits, setDigits] = useState(['', '', '', '', '', '']);
@@ -93,17 +94,20 @@ export default function TwoFactorPage() {
     setLoading(true);
 
     try {
-      const response = await API.post('/auth/verify-2fa', {
-        tempToken,
-        twoFactorToken: code,
-      });
+      const data = await verifyTwoFactorLogin(tempToken, code);
 
-      const data = response.data;
-
-      // Success — save user and token, redirect to dashboard
+      // Success — save user and token, go to the page the user wanted
       login(data.user, data.accessToken);
-      navigate('/', { replace: true });
+      navigate(from, { replace: true });
     } catch (err) {
+      // The 5-minute sign-in window has passed — start again from the login page
+      if (err.response?.data?.code === 'TEMP_TOKEN_INVALID') {
+        navigate('/login', {
+          replace: true,
+          state: { from, notice: 'Your sign-in attempt expired. Please sign in again.' },
+        });
+        return;
+      }
       const message = err.response?.data?.message || 'Invalid code. Please try again.';
       setError(message);
       // Clear the digits so user can try again
@@ -196,7 +200,7 @@ export default function TwoFactorPage() {
             and enter the code shown for this account.
           </p>
           <button
-            onClick={() => navigate('/login')}
+            onClick={() => navigate('/login', { state: { from } })}
             className="text-xs text-accent-teal hover:underline"
           >
             Back to Sign In

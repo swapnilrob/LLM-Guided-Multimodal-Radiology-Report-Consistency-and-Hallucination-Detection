@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { Menu, X } from 'lucide-react';
 import Navbar from './Navbar';
 import Sidebar from './Sidebar';
+import AnnouncementBanner from './AnnouncementBanner';
 
 export default function Layout({ children }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -31,6 +31,7 @@ export default function Layout({ children }) {
         )}
 
         <main className="flex-1 bg-page p-3 overflow-x-hidden">
+          <AnnouncementBanner />
           {children}
         </main>
       </div>

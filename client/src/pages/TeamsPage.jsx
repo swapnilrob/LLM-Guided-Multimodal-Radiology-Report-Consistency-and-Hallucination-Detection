@@ -377,7 +377,8 @@ export default function TeamsPage() {
                     </div>
                   ) : teamAnalyses.length === 0 ? (
                     <div className="p-6 text-center">
-                      <p className="text-sm text-text-light">No analyses from team members yet</p>
+                      <p className="text-sm text-text-light">No analyses have been added to this team yet</p>
+                      <p className="text-xs text-text-light mt-1">Choose this team when uploading, or from the Team Workspace box on a results page.</p>
                     </div>
                   ) : (
                     <div className="divide-y divide-border-light">
@@ -430,7 +431,7 @@ export default function TeamsPage() {
             ) : (
               <div className="bg-panel border border-border-light rounded p-8 text-center">
                 <Shield className="w-10 h-10 text-text-light mx-auto mb-3" />
-                <p className="text-sm text-text-medium">Select a team to view details and shared analyses</p>
+                <p className="text-sm text-text-medium">Select a team to view its members and the analyses added to it</p>
               </div>
             )}
           </div>
