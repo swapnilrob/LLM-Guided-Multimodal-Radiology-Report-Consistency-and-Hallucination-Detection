@@ -387,7 +387,7 @@ Stage 5 (reliability scoring) has no endpoint; it is computed in the backend.
 - Measuring correction quality against the original uncorrupted reports
 - Calibrated per-claim confidence (`confidenceInterval` is stored but not yet filled)
 - Larger, balanced evaluation (MIMIC-CXR)
-- Collaboration features: sharing, clinician annotations, team review, comments
+- Collaboration features : report sharing, clinician annotations, team workspaces, live comments, AI verdict feedback, institutional REST API with Swagger
 - Deployment to cloud infrastructure
 
 ---

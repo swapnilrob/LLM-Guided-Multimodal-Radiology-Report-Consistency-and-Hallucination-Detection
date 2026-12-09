@@ -9,6 +9,7 @@ import requests
 import json
 import time
 import sys
+import os
 from pathlib import Path
 from datetime import datetime
 
@@ -18,8 +19,10 @@ API_BASE = "http://localhost:5000/api"
 AI_SERVICE = "http://localhost:8000"
 
 # Your login credentials (the account you test with)
-EMAIL = "swapnilrob.32@gmail.com"
-PASSWORD = "swapnilrob"
+EMAIL = os.environ.get("EVAL_EMAIL")
+PASSWORD = os.environ.get("EVAL_PASSWORD")
+if not EMAIL or not PASSWORD:
+    sys.exit("Set EVAL_EMAIL and EVAL_PASSWORD before running this script.")
 
 # Timing
 DELAY_BETWEEN_SAMPLES = 5          # seconds between submissions
