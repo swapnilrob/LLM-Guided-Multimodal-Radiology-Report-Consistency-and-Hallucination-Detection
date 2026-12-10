@@ -21,8 +21,33 @@ const claimSchema = new mongoose.Schema(
       max: 100,
       default: null,
     },
-    confidenceInterval: {
+    // F09 — confidence = share of self-consistency samples that agreed with
+    // the verdict (0–1); confidenceInterval = 95% Wilson interval of that share.
+    // null when the claim was not resampled (see Model Config → confidenceSampling).
+    confidence: {
       type: Number,
+      min: 0,
+      max: 1,
+      default: null,
+    },
+    confidenceInterval: {
+      type: new mongoose.Schema(
+        {
+          low: { type: Number, min: 0, max: 1 },
+          high: { type: Number, min: 0, max: 1 },
+        },
+        { _id: false }
+      ),
+      default: null,
+    },
+    confidenceSamples: {
+      type: Number,
+      default: null,
+    },
+    // Code Fix Guide Part 3 — which stage flagged this claim
+    flaggedBy: {
+      type: String,
+      enum: ['stage2', null],
       default: null,
     },
     explanation: {
@@ -53,8 +78,59 @@ const consistencyViolationSchema = new mongoose.Schema(
       type: String,
       default: null,
     },
+    // 'sections' → Findings vs Impression check; 'pairwise' → two claims compared.
+    // For pairwise violations findingsSentence / impressionSentence hold
+    // statement A / statement B.
+    source: {
+      type: String,
+      enum: ['sections', 'pairwise'],
+      default: 'sections',
+    },
+    // Multi-pass voting: how many prompt wordings flagged the pair
+    votes: {
+      type: Number,
+      default: null,
+    },
+    flaggedBy: {
+      type: String,
+      enum: ['stage4'],
+      default: 'stage4',
+    },
   },
   { _id: true }
+);
+
+// Code Fix Guide Part 3 — report-level record of which stage raised a flag
+const detectionSourceSchema = new mongoose.Schema(
+  {
+    stage2Flags: { type: Number, default: 0 },
+    stage4Flags: { type: Number, default: 0 },
+    attribution: {
+      type: String,
+      enum: ['stage2', 'stage4', 'both', 'none'],
+      default: 'none',
+    },
+  },
+  { _id: false }
+);
+
+// Settings the pipeline ran with, so evaluation results are reproducible
+const pipelineMetaSchema = new mongoose.Schema(
+  {
+    model: { type: String, default: null },
+    consistencyMode: { type: String, default: null },
+    consistencyPasses: { type: Number, default: null },
+    consistencyMinVotes: { type: Number, default: null },
+    confidenceSampling: { type: String, default: null },
+    confidenceSamples: { type: Number, default: null },
+    pairsChecked: { type: Number, default: null },
+    pairsTotal: { type: Number, default: null },
+    // Non-fatal problems, e.g. confidence sampling failed after all retries
+    warnings: { type: [String], default: [] },
+    startedAt: { type: Date, default: null },
+    completedAt: { type: Date, default: null },
+  },
+  { _id: false }
 );
 
 // H1 / F10 — the clinician's final decision on the AI correction.
@@ -101,6 +177,12 @@ const analysisSchema = new mongoose.Schema(
       ref: 'Team',
       default: null,
     },
+    // F11 — batch job this analysis belongs to (null for single uploads)
+    batch: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Batch',
+      default: null,
+    },
     imageUrl: {
       type: String,
       required: true,
@@ -136,6 +218,20 @@ const analysisSchema = new mongoose.Schema(
       type: clinicianDecisionSchema,
       default: null,
     },
+    detectionSource: {
+      type: detectionSourceSchema,
+      default: null,
+    },
+    pipelineMeta: {
+      type: pipelineMetaSchema,
+      default: null,
+    },
+    // F19 — when this analysis (and its image) is deleted automatically.
+    // null = keep until the user deletes it.
+    expiresAt: {
+      type: Date,
+      default: null,
+    },
     status: {
       type: String,
       enum: [
@@ -161,5 +257,7 @@ const analysisSchema = new mongoose.Schema(
 
 analysisSchema.index({ user: 1, createdAt: -1 });
 analysisSchema.index({ team: 1, createdAt: -1 });
+analysisSchema.index({ batch: 1 });
+analysisSchema.index({ expiresAt: 1 });
 
 module.exports = mongoose.model('Analysis', analysisSchema);

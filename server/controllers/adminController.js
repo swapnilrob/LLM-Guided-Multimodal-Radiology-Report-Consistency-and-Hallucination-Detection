@@ -355,7 +355,24 @@ const MODEL_CONFIG_FIELDS = [
   'hallucinationDetectionEnabled',
   'consistencyCheckEnabled',
   'correctionEnabled',
+  'consistencyMode',
+  'consistencyPasses',
+  'consistencyMinVotes',
+  'pairwiseSameRegionOnly',
+  'confidenceSampling',
+  'confidenceSamples',
 ];
+
+// Allowed values for the choice and whole-number fields
+const MODEL_CONFIG_CHOICES = {
+  consistencyMode: ['sections', 'pairwise', 'both'],
+  confidenceSampling: ['off', 'flagged', 'all'],
+};
+const MODEL_CONFIG_INTEGERS = {
+  consistencyPasses: [1, 3],
+  consistencyMinVotes: [1, 3],
+  confidenceSamples: [3, 10],
+};
 
 const getModelConfig = async (req, res, next) => {
   try {
@@ -393,12 +410,38 @@ const updateModelConfig = async (req, res, next) => {
           }
           update[field] = num;
         }
+      } else if (MODEL_CONFIG_CHOICES[field]) {
+        if (!MODEL_CONFIG_CHOICES[field].includes(value)) {
+          return res.status(400).json({
+            success: false,
+            message: `${field} must be one of: ${MODEL_CONFIG_CHOICES[field].join(', ')}`,
+          });
+        }
+        update[field] = value;
+      } else if (MODEL_CONFIG_INTEGERS[field]) {
+        const [min, max] = MODEL_CONFIG_INTEGERS[field];
+        const num = Number(value);
+        if (!Number.isInteger(num) || num < min || num > max) {
+          return res.status(400).json({ success: false, message: `${field} must be a whole number from ${min} to ${max}` });
+        }
+        update[field] = num;
       } else {
         if (typeof value !== 'boolean') {
           return res.status(400).json({ success: false, message: `${field} must be true or false` });
         }
         update[field] = value;
       }
+    }
+
+    // Votes needed can never exceed the number of passes
+    const current = await ModelConfig.getConfig();
+    const passes = update.consistencyPasses ?? current?.consistencyPasses ?? 1;
+    const minVotes = update.consistencyMinVotes ?? current?.consistencyMinVotes ?? 1;
+    if (minVotes > passes) {
+      return res.status(400).json({
+        success: false,
+        message: 'consistencyMinVotes cannot be larger than consistencyPasses',
+      });
     }
 
     update.updatedBy = req.user._id;

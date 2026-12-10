@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Search, Download, AlertTriangle, RefreshCw, ChevronDown, ChevronUp } from 'lucide-react';
 import { getAuditLogs } from '../../api/adminApi';
 
@@ -34,12 +34,16 @@ export default function AuditLogViewer() {
   const [actionFilter, setActionFilter] = useState('all');
   const [expanded, setExpanded] = useState(null);
 
-  const fetchLogs = async () => {
+  // The search box is read when fetching, but typing does not start a fetch
+  const searchRef = useRef(search);
+  searchRef.current = search;
+
+  const fetchLogs = useCallback(async () => {
     setLoading(true);
     try {
       const params = {};
       if (actionFilter !== 'all') params.action = actionFilter;
-      if (search) params.search = search;
+      if (searchRef.current) params.search = searchRef.current;
       const res = await getAuditLogs(params);
       setLogs(res.data.data ?? []);
       setError('');
@@ -48,9 +52,9 @@ export default function AuditLogViewer() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [actionFilter]);
 
-  useEffect(() => { fetchLogs(); }, [actionFilter]);
+  useEffect(() => { fetchLogs(); }, [fetchLogs]);
 
   // CSV export
   const exportCSV = () => {

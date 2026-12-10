@@ -1,8 +1,6 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter
 from pydantic import BaseModel, Field
-from routers.gemini_client import get_client, resolve_model, resolve_temperature
-import json
-import re
+from routers.llm_client import chat_json, resolve_model, resolve_temperature, to_http_exception
 
 router = APIRouter(prefix="/claims", tags=["Claims"])
 
@@ -25,7 +23,7 @@ class ClaimExtractionResponse(BaseModel):
 
 
 CLAIM_EXTRACTION_PROMPT = """
-You are a radiology report analysis expert. Your task is to extract discrete, 
+You are a radiology report analysis expert. Your task is to extract discrete,
 independently verifiable clinical claims from the provided radiology report.
 
 A claim is a single, atomic statement that:
@@ -56,43 +54,35 @@ Return ONLY a valid JSON object in this exact format, with no additional text:
 """
 
 
-@router.post("/extract", response_model=ClaimExtractionResponse)
-async def extract_claims(request: ClaimExtractionRequest):
-    try:
-        client = get_client()
-        model = resolve_model(request.model)
+def _clean_claims(raw_claims):
+    """Drop entries without text; accept plain strings as claims too."""
+    cleaned = []
+    for item in raw_claims if isinstance(raw_claims, list) else []:
+        if isinstance(item, str):
+            text, region = item, None
+        elif isinstance(item, dict):
+            text, region = item.get("text"), item.get("anatomical_region")
+        else:
+            continue
+        if not isinstance(text, str) or not text.strip():
+            continue
+        region = region.strip() if isinstance(region, str) and region.strip() else None
+        cleaned.append(Claim(text=text.strip(), anatomical_region=region))
+    return cleaned
 
-        response = client.chat.completions.create(
-            model=model,
+
+@router.post("/extract", response_model=ClaimExtractionResponse)
+def extract_claims(request: ClaimExtractionRequest):
+    try:
+        parsed = chat_json(
             messages=[
                 {"role": "system", "content": CLAIM_EXTRACTION_PROMPT},
-                {"role": "user", "content": f"Radiology Report:\n{request.report_text}"}
+                {"role": "user", "content": f"Radiology Report:\n{request.report_text}"},
             ],
+            model=resolve_model(request.model),
             temperature=resolve_temperature(request.temperature, 0.2),
         )
-
-        raw_text = response.choices[0].message.content.strip()
-
-        # Strip markdown code fences if present (```json ... ```)
-        raw_text = re.sub(r'^```(?:json)?\n?', '', raw_text)
-        raw_text = re.sub(r'\n?```$', '', raw_text)
-        raw_text = raw_text.strip()
-
-        parsed = json.loads(raw_text)
-        claims = parsed.get("claims", [])
-
-        return ClaimExtractionResponse(
-            claims=[Claim(**c) for c in claims],
-            total_count=len(claims)
-        )
-
-    except json.JSONDecodeError as e:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to parse AI response as JSON: {str(e)}"
-        )
-    except Exception as e:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Claim extraction failed: {str(e)}"
-        )
+        claims = _clean_claims(parsed.get("claims", []))
+        return ClaimExtractionResponse(claims=claims, total_count=len(claims))
+    except Exception as error:  # noqa: BLE001 — every failure becomes an HTTP error
+        raise to_http_exception(error, "Claim extraction") from error

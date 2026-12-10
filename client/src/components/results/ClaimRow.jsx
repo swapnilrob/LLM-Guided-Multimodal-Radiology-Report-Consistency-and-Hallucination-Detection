@@ -1,7 +1,12 @@
 import { useState } from 'react';
-import { ChevronDown, ChevronRight, MapPin, ThumbsUp, ThumbsDown, Loader2, Stethoscope } from 'lucide-react';
+import { ChevronDown, ChevronRight, MapPin, ThumbsUp, ThumbsDown, Loader2, Stethoscope, HelpCircle, Gauge } from 'lucide-react';
 import StatusBadge from '../common/StatusBadge';
 import { submitFeedback } from '../../api/collaborationApi';
+
+// F09 — below this self-agreement a verdict is shown as low-confidence
+const LOW_CONFIDENCE = 0.7;
+
+const pct = (x) => `${Math.round(x * 100)}%`;
 
 const ANNOTATION_STATUS = {
   confirmed: { label: 'Confirmed', className: 'bg-status-verified text-white' },
@@ -69,6 +74,14 @@ export default function ClaimRow({
   };
 
   const claimId = `C-${String(index + 1).padStart(2, '0')}`;
+
+  // F09 — confidence from self-consistency sampling (null when not sampled)
+  const hasConfidence = typeof claim.confidence === 'number';
+  const lowConfidence = hasConfidence && claim.confidence < LOW_CONFIDENCE;
+  const ci = claim.confidenceInterval;
+  const confidenceText = hasConfidence
+    ? `Confidence ${pct(claim.confidence)}${ci && typeof ci.low === 'number' ? ` (95% CI ${pct(ci.low)}–${pct(ci.high)})` : ''}`
+    : 'Confidence not measured (only uncertain or borderline verdicts are re-checked)';
 
   const handleClick = () => {
     setExpanded(!expanded);
@@ -144,17 +157,19 @@ export default function ClaimRow({
           {claim.claimText || claim.text || claim.claim || 'No claim text'}
         </p>
 
-        {claim.riskScore !== undefined && (
+        {claim.riskScore !== undefined && claim.riskScore !== null && (
           <span
-            className={`text-xs font-bold shrink-0 ${
+            title={confidenceText}
+            className={`inline-flex items-center gap-0.5 text-xs font-bold shrink-0 ${
               claim.riskScore >= 70
                 ? 'text-status-hallucinated'
                 : claim.riskScore >= 40
                 ? 'text-status-mismatch'
                 : 'text-status-verified'
-            }`}
+            } ${lowConfidence ? 'underline decoration-dashed underline-offset-2' : ''}`}
           >
             {claim.riskScore}%
+            {lowConfidence && <HelpCircle className="w-3 h-3 text-status-mismatch" aria-label="Low confidence" />}
           </span>
         )}
 
@@ -172,6 +187,24 @@ export default function ClaimRow({
               <p className="text-sm text-text-dark leading-relaxed">{claim.explanation}</p>
             </div>
           )}
+
+          {/* F09 — confidence and uncertainty */}
+          <div
+            className={`flex items-start gap-1.5 text-xs mb-2 ${
+              lowConfidence ? 'p-2 border border-status-uncertain bg-yellow-50 rounded-sm text-text-dark' : 'text-text-medium'
+            }`}
+          >
+            <Gauge className="w-3 h-3 mt-0.5 shrink-0" />
+            <span>
+              {confidenceText}
+              {hasConfidence && claim.confidenceSamples ? ` · ${claim.confidenceSamples} samples` : ''}
+              {lowConfidence && (
+                <span className="block font-semibold mt-0.5">
+                  Low-confidence verdict — the model disagreed with itself. Apply additional clinical judgment.
+                </span>
+              )}
+            </span>
+          </div>
 
           {claim.anatomicalRegion && (
             <div className="flex items-center gap-1.5 text-xs text-text-medium">

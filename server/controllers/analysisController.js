@@ -2,13 +2,15 @@ const mongoose = require('mongoose');
 const Analysis = require('../models/Analysis');
 const User = require('../models/User');
 const Team = require('../models/Team');
-const { uploadImage, deleteImage } = require('../services/cloudinaryService');
+const { uploadImage } = require('../services/cloudinaryService');
 const { encrypt, decrypt } = require('../utils/encryption');
 const { logAction } = require('../utils/auditLogger');
 const { runPipeline } = require('../services/pipelineService');
 const { canAccessAnalysis } = require('../utils/accessControl');
 const { serializeAnalysis } = require('../utils/serializeAnalysis');
 const { notify } = require('../utils/notify');
+const { expiryDate } = require('../utils/retention');
+const { deleteAnalysisCompletely, getRetentionForUser } = require('../services/analysisCleanupService');
 
 const BYTES_PER_MB = 1024 * 1024;
 const QUOTA_WARNING_LEVELS = [95, 80]; // percent, highest first
@@ -85,7 +87,9 @@ const createAnalysis = async (req, res, next) => {
     // 5. Upload the image to Cloudinary
     const uploadResult = await uploadImage(req.file.buffer);
 
-    // 6. Create the Analysis document (report text is stored encrypted)
+    // 6. Create the Analysis document (report text is stored encrypted).
+    //    F19 — expiresAt follows the user's / system retention period.
+    const { effectiveRetentionDays } = await getRetentionForUser(req.user);
     const analysis = await Analysis.create({
       user: req.user._id,
       team,
@@ -94,6 +98,7 @@ const createAnalysis = async (req, res, next) => {
       imageBytes: fileBytes,
       originalReportText: encrypt(reportText),
       status: 'processing',
+      expiresAt: expiryDate(new Date(), effectiveRetentionDays),
     });
 
     // 7. Count the image against the user's quota
@@ -124,6 +129,7 @@ const createAnalysis = async (req, res, next) => {
         imageUrl: analysis.imageUrl,
         status: analysis.status,
         team: analysis.team,
+        expiresAt: analysis.expiresAt,
         createdAt: analysis.createdAt,
       },
     });
@@ -322,6 +328,8 @@ const updateAnalysisTeam = async (req, res, next) => {
 };
 
 // --- Delete an analysis (owner only) ---
+// M7 — also removes the image, comments, feedback, annotations, share links
+// and notifications that belong to it, and frees the storage quota.
 const deleteAnalysis = async (req, res, next) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) {
@@ -330,7 +338,7 @@ const deleteAnalysis = async (req, res, next) => {
     const analysis = await Analysis.findOne({
       _id: req.params.id,
       user: req.user._id,
-    });
+    }).select('_id user imageBytes cloudinaryPublicId batch');
 
     if (!analysis) {
       return res.status(404).json({
@@ -339,23 +347,13 @@ const deleteAnalysis = async (req, res, next) => {
       });
     }
 
-    await Analysis.findByIdAndDelete(analysis._id);
-
-    // H3 — give the storage back to the user's quota (never below 0)
-    if (analysis.imageBytes > 0) {
-      await User.updateOne({ _id: req.user._id }, { $inc: { storageQuotaUsed: -analysis.imageBytes } });
-      await User.updateOne(
-        { _id: req.user._id, storageQuotaUsed: { $lt: 0 } },
-        { $set: { storageQuotaUsed: 0 } }
-      );
-    }
-    await deleteImage(analysis.cloudinaryPublicId);
+    const { imageDeleted } = await deleteAnalysisCompletely(analysis);
 
     await logAction({
       actionType: 'analysis_deleted',
       user: req.user._id,
       ipAddress: req.ip,
-      details: { analysisId: req.params.id },
+      details: { analysisId: req.params.id, imageDeleted },
     });
 
     res.status(200).json({
@@ -368,6 +366,8 @@ const deleteAnalysis = async (req, res, next) => {
 };
 
 module.exports = {
+  isTeamMember,
+  warnIfQuotaCrossed,
   createAnalysis,
   getMyAnalyses,
   getAnalysisById,

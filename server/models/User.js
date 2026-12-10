@@ -45,6 +45,12 @@ const userSchema = new mongoose.Schema(
       default: 500,
       min: 1,
     },
+    // F19 — the user's own auto-deletion schedule in days (null = keep until deleted)
+    retentionDays: {
+      type: Number,
+      enum: [7, 30, 90, null],
+      default: null,
+    },
     accountStatus: {
       type: String,
       enum: ['active', 'suspended', 'deleted'],

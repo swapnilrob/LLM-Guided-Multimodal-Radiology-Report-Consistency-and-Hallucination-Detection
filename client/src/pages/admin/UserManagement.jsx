@@ -1,21 +1,8 @@
-import { useState, useEffect } from 'react';
-import { Search, Shield, UserX, Trash2, AlertTriangle, RefreshCw } from 'lucide-react';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { Search, UserX, Trash2, AlertTriangle, RefreshCw } from 'lucide-react';
 import { getAllUsers, updateUserRole, suspendUser, deleteUser } from '../../api/adminApi';
 
 const ROLES = ['general_user', 'clinician', 'admin'];
-
-function RoleBadge({ role }) {
-  const styles = {
-    admin:        'bg-status-hallucinated text-white',
-    clinician:    'bg-status-mismatch text-white',
-    general_user: 'bg-border-light text-text-medium',
-  };
-  return (
-    <span className={`px-2 py-0.5 text-xs font-semibold rounded uppercase ${styles[role] ?? styles.general_user}`}>
-      {role?.replace('_', ' ')}
-    </span>
-  );
-}
 
 function StatusBadge({ suspended }) {
   return suspended
@@ -30,10 +17,14 @@ export default function UserManagement() {
   const [error, setError]       = useState('');
   const [actionMsg, setActionMsg] = useState('');
 
-  const fetchUsers = async () => {
+  // The search box is read when fetching, but typing does not start a fetch
+  const searchRef = useRef(search);
+  searchRef.current = search;
+
+  const fetchUsers = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await getAllUsers({ search });
+      const res = await getAllUsers({ search: searchRef.current });
       setUsers(res.data.data ?? []);
       setError('');
     } catch {
@@ -41,9 +32,9 @@ export default function UserManagement() {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
-  useEffect(() => { fetchUsers(); }, []);
+  useEffect(() => { fetchUsers(); }, [fetchUsers]);
 
   const showMsg = (msg) => {
     setActionMsg(msg);

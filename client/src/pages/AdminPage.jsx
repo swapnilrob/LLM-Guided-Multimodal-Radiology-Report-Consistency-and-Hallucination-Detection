@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { BarChart3, Users, ScrollText, Megaphone, Settings, HardDrive, MessageSquare, Download } from 'lucide-react';
+import { BarChart3, Users, ScrollText, Megaphone, Settings, HardDrive, MessageSquare, Download, Timer } from 'lucide-react';
 import Layout from '../components/layout/Layout';
 import MetricsDashboard from './admin/MetricsDashboard';
 import UserManagement from './admin/UserManagement';
@@ -9,6 +9,7 @@ import ModelConfig from './admin/ModelConfig';
 import QuotaManagement from './admin/QuotaManagement';
 import FeedbackInbox from './admin/FeedbackInbox';
 import ResearchExport from './admin/ResearchExport';
+import RetentionPolicy from './admin/RetentionPolicy';
 import { useAuth } from '../context/AuthContext';
 import { Navigate } from 'react-router-dom';
 
@@ -19,6 +20,7 @@ const tabs = [
   { id: 'announcements', label: 'ANNOUNCEMENTS',     icon: Megaphone      },
   { id: 'model',         label: 'MODEL CONFIG',      icon: Settings       },
   { id: 'quota',         label: 'STORAGE & QUOTA',   icon: HardDrive      },
+  { id: 'retention',     label: 'DATA RETENTION',    icon: Timer          },
   { id: 'feedback',      label: 'FEEDBACK INBOX',    icon: MessageSquare  },
   { id: 'export',        label: 'RESEARCH EXPORT',   icon: Download       },
 ];
@@ -64,6 +66,7 @@ export default function AdminPage() {
         {activeTab === 'announcements' && <AnnouncementBroadcaster />}
         {activeTab === 'model'         && <ModelConfig />}
         {activeTab === 'quota'         && <QuotaManagement />}
+        {activeTab === 'retention'     && <RetentionPolicy />}
         {activeTab === 'feedback'      && <FeedbackInbox />}
         {activeTab === 'export'        && <ResearchExport />}
       </div>

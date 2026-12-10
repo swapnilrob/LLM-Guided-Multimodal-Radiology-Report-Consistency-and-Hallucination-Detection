@@ -1,5 +1,6 @@
-import { useState } from 'react';
-import { Loader2, CheckCircle2, AlertCircle, Lock } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Loader2, CheckCircle2, AlertCircle, Lock, Check, X, ListChecks } from 'lucide-react';
+import { buildChanges, countChanges, applyDecisions } from '../../utils/textDiff';
 
 const ACTION_LABELS = {
   accepted: 'AI suggestion accepted',
@@ -7,8 +8,44 @@ const ACTION_LABELS = {
   marked_valid: 'Marked as valid clinical finding',
 };
 
+// Diff colours (F27): red = flagged / removed by the AI, green = corrected text
+const REMOVED_CLASS = 'bg-red-100 text-status-hallucinated line-through decoration-status-hallucinated';
+const ADDED_CLASS = 'bg-green-100 text-status-verified';
+
 /**
- * Panel 3 — Interactive Correction & Decision (H1 / F10).
+ * One side of the comparison. side = 'original' shows removed text in red,
+ * side = 'corrected' shows added text in green. Rejected changes (while
+ * reviewing) are shown as the original text, without colour.
+ */
+function DiffText({ segments, side, decisions = {}, activeId = null }) {
+  return (
+    <>
+      {segments.map((s, i) => {
+        if (s.type === 'equal') return <span key={i}>{s.text}</span>;
+        const rejected = decisions[s.id] === false;
+        const ring = activeId === s.id ? ' ring-1 ring-accent-teal' : '';
+        if (side === 'original') {
+          if (!s.removed) return null;
+          return (
+            <span key={i} className={rejected ? '' : `${REMOVED_CLASS}${ring}`}>
+              {s.removed}
+            </span>
+          );
+        }
+        if (rejected) return <span key={i}>{s.removed}</span>;
+        if (!s.added) return null;
+        return (
+          <span key={i} className={`${ADDED_CLASS}${ring}`}>
+            {s.added}
+          </span>
+        );
+      })}
+    </>
+  );
+}
+
+/**
+ * Panel 3 — Interactive Correction & Decision (H1 / F10, F27).
  *
  * Props:
  *   originalReport   string
@@ -27,6 +64,9 @@ export default function ReportComparison({
   onDecide,
 }) {
   const [editing, setEditing] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
+  const [changeDecisions, setChangeDecisions] = useState({}); // { [changeId]: false } = rejected
+  const [activeChange, setActiveChange] = useState(null);
   const [draft, setDraft] = useState('');
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(null); // action being saved
@@ -35,14 +75,23 @@ export default function ReportComparison({
 
   const enabled = canDecide && typeof onDecide === 'function';
 
-  const submit = async (action, finalReportText) => {
+  const segments = useMemo(
+    () => (correctedReport ? buildChanges(originalReport || '', correctedReport) : []),
+    [originalReport, correctedReport]
+  );
+  const changeCount = countChanges(segments);
+  const changes = segments.filter((s) => s.type === 'change');
+  const acceptedCount = changes.filter((c) => changeDecisions[c.id] !== false).length;
+
+  const submit = async (action, finalReportText, autoNote) => {
     if (!enabled) return;
     setError('');
     setSaved('');
     setSaving(action);
     try {
-      await onDecide({ action, finalReportText, note: note.trim() || undefined });
+      await onDecide({ action, finalReportText, note: note.trim() || autoNote || undefined });
       setEditing(false);
+      setReviewing(false);
       setNote('');
       setSaved('Decision saved.');
     } catch (err) {
@@ -55,12 +104,39 @@ export default function ReportComparison({
   const startEditing = () => {
     setError('');
     setSaved('');
+    setReviewing(false);
     setDraft(
       decision?.action === 'overruled'
         ? decision.finalReportText
         : correctedReport || originalReport || ''
     );
     setEditing(true);
+  };
+
+  const startReview = () => {
+    setError('');
+    setSaved('');
+    setChangeDecisions({});
+    setActiveChange(null);
+    setReviewing(true);
+  };
+
+  const setChange = (id, accepted) =>
+    setChangeDecisions((prev) => ({ ...prev, [id]: accepted }));
+
+  // Saves the result of the change-by-change review
+  const saveReview = () => {
+    if (acceptedCount === changeCount) {
+      submit('accepted');
+    } else if (acceptedCount === 0) {
+      submit('marked_valid', undefined, 'All AI changes were rejected one by one.');
+    } else {
+      submit(
+        'overruled',
+        applyDecisions(segments, changeDecisions),
+        `Accepted ${acceptedCount} of ${changeCount} AI changes.`
+      );
+    }
   };
 
   const markValid = () => {
@@ -74,23 +150,39 @@ export default function ReportComparison({
   };
 
   const disabledClass = 'disabled:opacity-40 disabled:cursor-not-allowed';
+  const boxClass = 'bg-input-bg border border-border-light rounded-sm p-3 text-sm text-text-dark leading-relaxed whitespace-pre-wrap';
 
   return (
     <div className="space-y-4">
-      {/* Original report */}
+      {/* Original report — text the AI removed or changed is marked red */}
       <div>
-        <p className="text-xs font-semibold text-text-medium uppercase tracking-wide mb-1.5">
-          Original Report Text
-        </p>
-        <div className="bg-input-bg border border-border-light rounded-sm p-3 text-sm text-text-dark leading-relaxed whitespace-pre-wrap">
-          {originalReport || 'No report text available.'}
+        <div className="flex items-center justify-between mb-1.5">
+          <p className="text-xs font-semibold text-text-medium uppercase tracking-wide">Original Report Text</p>
+          {changeCount > 0 && (
+            <span className="text-[11px] text-text-light">
+              <span className={`px-1 ${REMOVED_CLASS}`}>flagged</span>{' '}
+              <span className={`px-1 ${ADDED_CLASS}`}>corrected</span>
+            </span>
+          )}
+        </div>
+        <div className={boxClass}>
+          {!originalReport
+            ? 'No report text available.'
+            : changeCount > 0 && !editing
+            ? <DiffText segments={segments} side="original" decisions={reviewing ? changeDecisions : {}} activeId={activeChange} />
+            : originalReport}
         </div>
       </div>
 
-      {/* Corrected report, or the editor while overruling */}
+      {/* Corrected report with the changes in green, or the editor while overruling */}
       <div>
         <p className="text-xs font-semibold text-text-medium uppercase tracking-wide mb-1.5">
-          {editing ? 'Edit Final Report' : 'AI Corrected Draft'}
+          {editing ? 'Edit Final Report' : reviewing ? 'Reviewed Draft' : 'AI Corrected Draft'}
+          {!editing && changeCount > 0 && (
+            <span className="ml-2 font-normal normal-case text-text-light">
+              {changeCount} change{changeCount === 1 ? '' : 's'}
+            </span>
+          )}
         </p>
         {editing ? (
           <textarea
@@ -101,14 +193,73 @@ export default function ReportComparison({
                        focus:outline-none focus:ring-1 focus:ring-border-focus resize-y"
           />
         ) : (
-          <div className="bg-input-bg border border-border-light border-l-[3px] border-l-accent-teal rounded-sm p-3 text-sm text-text-dark leading-relaxed whitespace-pre-wrap">
-            {correctedReport || 'No corrected report generated — no claims were flagged.'}
+          <div className={`${boxClass} border-l-[3px] border-l-accent-teal`}>
+            {correctedReport
+              ? <DiffText segments={segments} side="corrected" decisions={reviewing ? changeDecisions : {}} activeId={activeChange} />
+              : 'No corrected report generated — no claims were flagged.'}
           </div>
         )}
       </div>
 
+      {/* F27 — accept or reject each change individually */}
+      {reviewing && (
+        <div className="border border-border-light rounded-sm">
+          <div className="flex items-center justify-between px-3 py-2 border-b border-border-light bg-input-bg">
+            <p className="text-xs font-semibold text-text-medium uppercase tracking-wide">
+              Review Changes ({acceptedCount}/{changeCount} accepted)
+            </p>
+            <div className="flex gap-2 text-[11px]">
+              <button onClick={() => setChangeDecisions({})} className="text-accent-teal hover:underline">Accept all</button>
+              <button
+                onClick={() => setChangeDecisions(Object.fromEntries(changes.map((c) => [c.id, false])))}
+                className="text-status-hallucinated hover:underline"
+              >
+                Reject all
+              </button>
+            </div>
+          </div>
+          <ul className="divide-y divide-border-light max-h-72 overflow-y-auto">
+            {changes.map((c, index) => {
+              const accepted = changeDecisions[c.id] !== false;
+              return (
+                <li
+                  key={c.id}
+                  onMouseEnter={() => setActiveChange(c.id)}
+                  onMouseLeave={() => setActiveChange(null)}
+                  className={`px-3 py-2 text-xs ${activeChange === c.id ? 'bg-row-selected' : ''}`}
+                >
+                  <div className="flex items-start gap-2">
+                    <span className="font-mono text-text-medium shrink-0">#{index + 1}</span>
+                    <div className="flex-1 min-w-0 space-y-0.5 break-words">
+                      {c.removed.trim() && <p><span className={`px-0.5 ${REMOVED_CLASS}`}>{c.removed.trim()}</span></p>}
+                      {c.added.trim() && <p><span className={`px-0.5 ${ADDED_CLASS}`}>{c.added.trim()}</span></p>}
+                    </div>
+                    <div className="flex gap-1 shrink-0">
+                      <button
+                        onClick={() => setChange(c.id, true)}
+                        aria-label={`Accept change ${index + 1}`}
+                        className={`p-1 rounded border ${accepted ? 'bg-status-verified text-white border-status-verified' : 'border-border-light text-text-medium hover:border-status-verified'}`}
+                      >
+                        <Check className="w-3 h-3" />
+                      </button>
+                      <button
+                        onClick={() => setChange(c.id, false)}
+                        aria-label={`Reject change ${index + 1}`}
+                        className={`p-1 rounded border ${!accepted ? 'bg-status-hallucinated text-white border-status-hallucinated' : 'border-border-light text-text-medium hover:border-status-hallucinated'}`}
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+
       {/* Final report after a decision */}
-      {decision && !editing && (
+      {decision && !editing && !reviewing && (
         <div>
           <div className="flex items-center justify-between mb-1.5">
             <p className="text-xs font-semibold text-text-medium uppercase tracking-wide">Final Report</p>
@@ -184,6 +335,26 @@ export default function ReportComparison({
             Cancel
           </button>
         </div>
+      ) : reviewing ? (
+        <div className="space-y-2">
+          <button
+            onClick={saveReview}
+            disabled={!!saving}
+            className={`w-full py-2.5 bg-chrome-section text-white text-xs font-semibold uppercase tracking-wider rounded
+                       border-2 border-chrome-section-alt hover:bg-chrome-section-alt transition-colors flex items-center justify-center gap-2 ${disabledClass}`}
+          >
+            {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+            Save Reviewed Report
+          </button>
+          <button
+            onClick={() => setReviewing(false)}
+            disabled={!!saving}
+            className={`w-full py-2.5 bg-panel text-text-medium text-xs font-semibold uppercase tracking-wider rounded
+                       border-2 border-border-light hover:bg-row-hover transition-colors ${disabledClass}`}
+          >
+            Cancel
+          </button>
+        </div>
       ) : (
         <div className="space-y-2">
           <button
@@ -196,6 +367,17 @@ export default function ReportComparison({
             {saving === 'accepted' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
             Accept Suggestion
           </button>
+          {changeCount > 1 && (
+            <button
+              onClick={startReview}
+              disabled={!enabled || !!saving}
+              className={`w-full py-2.5 bg-panel text-chrome-section text-xs font-semibold uppercase tracking-wider rounded
+                         border-2 border-chrome-section-alt hover:bg-row-selected transition-colors flex items-center justify-center gap-2 ${disabledClass}`}
+            >
+              <ListChecks className="w-3.5 h-3.5" />
+              Review Changes One by One
+            </button>
+          )}
           <button
             onClick={startEditing}
             disabled={!enabled || !!saving}

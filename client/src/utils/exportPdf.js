@@ -49,11 +49,19 @@ export function exportAnalysisPdf(analysis) {
           c.verdict === 'hallucinated' ? 'HALLUCINATED' :
           c.verdict === 'supported' ? 'VERIFIED' : 'UNCERTAIN';
 
+        // F09 — confidence from self-consistency sampling, when available
+        const ci = c.confidenceInterval;
+        const confidenceHtml = typeof c.confidence === 'number'
+          ? `<br/><span style="font-weight:normal;font-size:10px;color:#616161;">conf. ${Math.round(c.confidence * 100)}%${
+              ci && typeof ci.low === 'number' ? ` (${Math.round(ci.low * 100)}–${Math.round(ci.high * 100)}%)` : ''
+            }</span>`
+          : '';
+
         return `
           <tr>
             <td style="padding:8px;border-bottom:1px solid #E0E0E0;font-family:monospace;font-size:12px;color:#616161;">${id}</td>
             <td style="padding:8px;border-bottom:1px solid #E0E0E0;font-size:13px;">${esc(c.claimText || c.text || c.claim || 'N/A')}</td>
-            <td style="padding:8px;border-bottom:1px solid #E0E0E0;text-align:center;font-weight:bold;font-size:12px;">${c.riskScore !== undefined && c.riskScore !== null ? esc(c.riskScore) + '%' : '—'}</td>
+            <td style="padding:8px;border-bottom:1px solid #E0E0E0;text-align:center;font-weight:bold;font-size:12px;">${c.riskScore !== undefined && c.riskScore !== null ? esc(c.riskScore) + '%' : '—'}${confidenceHtml}</td>
             <td style="padding:8px;border-bottom:1px solid #E0E0E0;text-align:center;">
               <span style="background:${verdictColor};color:white;padding:2px 8px;border-radius:10px;font-size:10px;font-weight:600;">${verdictLabel}</span>
             </td>
@@ -76,10 +84,10 @@ export function exportAnalysisPdf(analysis) {
           <strong style="font-size:12px;color:#EF6C00;">Violation ${i + 1}</strong>
           <div style="display:flex;gap:12px;margin-top:8px;">
             <div style="flex:1;background:#FFF3E0;padding:8px;border-radius:4px;font-size:12px;">
-              <strong>Findings:</strong> ${esc(v.findingsSentence || v.findingsText || v.findings || 'N/A')}
+              <strong>${v.source === 'pairwise' ? 'Statement A' : 'Findings'}:</strong> ${esc(v.findingsSentence || v.findingsText || v.findings || 'N/A')}
             </div>
             <div style="flex:1;background:#FBE9E7;padding:8px;border-radius:4px;font-size:12px;">
-              <strong>Impression:</strong> ${esc(v.impressionSentence || v.impressionText || v.impression || 'N/A')}
+              <strong>${v.source === 'pairwise' ? 'Statement B' : 'Impression'}:</strong> ${esc(v.impressionSentence || v.impressionText || v.impression || 'N/A')}
             </div>
           </div>
           ${v.explanation ? `<p style="font-size:11px;color:#616161;margin-top:6px;">${esc(v.explanation)}</p>` : ''}

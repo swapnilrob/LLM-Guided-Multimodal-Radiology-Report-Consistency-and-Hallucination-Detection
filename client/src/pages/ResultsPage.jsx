@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft, Loader2, AlertCircle, Download, Share2,
-  CheckCircle2, XCircle, AlertTriangle, Users, Info,
+  CheckCircle2, XCircle, AlertTriangle, Users, Info, Layers,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { getAnalysisById, updateDecision, updateAnalysisTeam } from '../api/analysisApi';
@@ -175,6 +175,15 @@ export default function ResultsPage() {
             </div>
           </div>
           <div className="flex items-center gap-2">
+            {isOwner && analysis.batch && (
+              <button
+                onClick={() => navigate(`/batch/${analysis.batch._id || analysis.batch}`)}
+                className="flex items-center gap-1.5 px-3 py-1.5 border border-border-light rounded text-xs font-medium text-text-medium hover:text-text-dark hover:border-accent-teal transition-colors"
+              >
+                <Layers className="w-3.5 h-3.5" />
+                Batch
+              </button>
+            )}
             <button
               onClick={() => exportAnalysisPdf(analysis)}
               className="flex items-center gap-1.5 px-3 py-1.5 border border-border-light rounded text-xs font-medium text-text-medium hover:text-text-dark hover:border-accent-teal transition-colors"
@@ -324,13 +333,17 @@ export default function ResultsPage() {
                     <div key={index} className="p-4">
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                         <div>
-                          <p className="text-xs font-semibold text-text-medium uppercase tracking-wide mb-1">Findings Section</p>
+                          <p className="text-xs font-semibold text-text-medium uppercase tracking-wide mb-1">
+                            {violation.source === 'pairwise' ? 'Statement A' : 'Findings Section'}
+                          </p>
                           <div className="bg-red-50 border border-red-200 rounded-sm p-2.5 text-sm text-text-dark">
                             {violation.findingsText || violation.findingsSentence || violation.findings || 'N/A'}
                           </div>
                         </div>
                         <div>
-                          <p className="text-xs font-semibold text-text-medium uppercase tracking-wide mb-1">Impression Section</p>
+                          <p className="text-xs font-semibold text-text-medium uppercase tracking-wide mb-1">
+                            {violation.source === 'pairwise' ? 'Statement B' : 'Impression Section'}
+                          </p>
                           <div className="bg-orange-50 border border-orange-200 rounded-sm p-2.5 text-sm text-text-dark">
                             {violation.impressionText || violation.impressionSentence || violation.impression || 'N/A'}
                           </div>
@@ -338,6 +351,11 @@ export default function ResultsPage() {
                       </div>
                       {violation.explanation && (
                         <p className="mt-2 text-xs text-text-medium leading-relaxed">{violation.explanation}</p>
+                      )}
+                      {violation.source === 'pairwise' && (
+                        <p className="mt-1 text-[11px] text-text-light">
+                          Found by pairwise claim comparison{violation.votes ? ` · ${violation.votes} vote${violation.votes === 1 ? '' : 's'}` : ''}
+                        </p>
                       )}
                     </div>
                   ))}

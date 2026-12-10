@@ -18,6 +18,7 @@ const notificationSchema = new mongoose.Schema(
         'announcement',
         'quota_warning',
         'new_device',
+        'data_deleted',
       ],
       required: true,
     },

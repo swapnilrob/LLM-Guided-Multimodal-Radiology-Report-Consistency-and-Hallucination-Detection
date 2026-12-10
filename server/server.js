@@ -1,4 +1,9 @@
 require('dotenv').config();
+// Optional second file whose values override .env, e.g. for an evaluation run:
+//   PowerShell:  $env:EXTRA_ENV_FILE=".env.evaluation"; node server.js
+if (process.env.EXTRA_ENV_FILE) {
+  require('dotenv').config({ path: process.env.EXTRA_ENV_FILE, override: true });
+}
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
@@ -26,7 +31,7 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 const cookieParser = require('cookie-parser');
 app.use(cookieParser());
-app.use(morgan('dev'));
+if (process.env.NODE_ENV !== 'test') app.use(morgan('dev'));
 const { generalLimiter } = require('./middleware/rateLimiter');
 app.use('/api', generalLimiter);
 
@@ -39,6 +44,12 @@ app.use('/api/sessions', sessionRoutes);
 
 const analysisRoutes = require('./routes/analysisRoutes');
 app.use('/api/analyses', analysisRoutes);
+
+const batchRoutes = require('./routes/batchRoutes');
+app.use('/api/batches', batchRoutes);
+
+const retentionRoutes = require('./routes/retentionRoutes');
+app.use('/api/retention', retentionRoutes);
 
 const adminRoutes = require('./routes/adminRoutes');
 app.use('/api/admin', adminRoutes);
@@ -81,7 +92,11 @@ app.use((err, req, res, next) => {
   console.error(err.stack);
   // Multer errors (file too large, etc.) are client errors
   if (err.name === 'MulterError' || /Invalid file type/.test(err.message || '')) {
-    return res.status(400).json({ success: false, message: err.message });
+    const friendly = {
+      LIMIT_FILE_SIZE: 'An image is larger than the allowed size.',
+      LIMIT_UNEXPECTED_FILE: 'Too many images, or an image was sent in the wrong form field.',
+    };
+    return res.status(400).json({ success: false, message: friendly[err.code] || err.message });
   }
   // Malformed ids and validation errors are client errors, not server errors
   if (err.name === 'CastError' || err.name === 'ValidationError') {
@@ -162,6 +177,19 @@ if (require.main === module) {
   server.listen(PORT, () => {
     console.log(`Server running on port ${PORT}`);
   });
+
+  // F19 — delete analyses whose retention period has passed.
+  // Runs shortly after start-up and then every RETENTION_SWEEP_MINUTES (default 60).
+  const { purgeExpiredAnalyses } = require('./services/analysisCleanupService');
+  const sweepMinutes = Number(process.env.RETENTION_SWEEP_MINUTES) || 60;
+  const sweep = () =>
+    purgeExpiredAnalyses()
+      .then((count) => {
+        if (count > 0) console.log(`[Retention] Deleted ${count} expired analyses`);
+      })
+      .catch((err) => console.error('[Retention] Sweep failed:', err.message));
+  setTimeout(sweep, 30 * 1000).unref();
+  setInterval(sweep, sweepMinutes * 60 * 1000).unref();
 }
 
 module.exports = { app, server, io };

@@ -21,6 +21,12 @@ export default function ModelConfig() {
     hallucinationDetectionEnabled: true,
     consistencyCheckEnabled:       true,
     correctionEnabled:             true,
+    consistencyMode:        'sections',
+    consistencyPasses:      1,
+    consistencyMinVotes:    1,
+    pairwiseSameRegionOnly: false,
+    confidenceSampling:     'flagged',
+    confidenceSamples:      5,
   });
 
   const [loading, setLoading] = useState(true);
@@ -59,6 +65,12 @@ export default function ModelConfig() {
         hallucinationDetectionEnabled: config.hallucinationDetectionEnabled,
         consistencyCheckEnabled: config.consistencyCheckEnabled,
         correctionEnabled: config.correctionEnabled,
+        consistencyMode: config.consistencyMode,
+        consistencyPasses: config.consistencyPasses,
+        consistencyMinVotes: Math.min(config.consistencyMinVotes, config.consistencyPasses),
+        pairwiseSameRegionOnly: config.pairwiseSameRegionOnly,
+        confidenceSampling: config.confidenceSampling,
+        confidenceSamples: config.confidenceSamples,
       });
       if (res.data.data) setConfig((prev) => ({ ...prev, ...res.data.data }));
       showMsg('Configuration saved. New analyses will use these settings.');
@@ -189,6 +201,97 @@ export default function ModelConfig() {
                 <span className={`text-xs font-semibold uppercase ${config[key] ? 'text-green-600' : 'text-text-light'}`}>{config[key] ? 'ON' : 'OFF'}</span>
               </label>
             ))}
+          </div>
+        </div>
+
+        <div>
+          <div className="bg-chrome-section px-3 py-1.5 mb-3">
+            <span className="text-white text-xs font-semibold uppercase tracking-wide">Consistency Checking (Stage 4)</span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-2xl">
+            <div>
+              <label className="block text-xs font-semibold text-text-medium uppercase tracking-wide mb-1">Mode</label>
+              <select
+                value={config.consistencyMode}
+                onChange={(e) => setConfig({ ...config, consistencyMode: e.target.value })}
+                className="w-full px-3 py-2 text-sm border border-border-light bg-input text-text-dark focus:outline-none focus:border-border-focus"
+              >
+                <option value="sections">Findings vs Impression (1 AI call)</option>
+                <option value="pairwise">Pairwise claim comparison</option>
+                <option value="both">Both (best recall)</option>
+              </select>
+              <p className="text-xs text-text-light mt-1">
+                Pairwise compares every pair of claims: n(n−1)/2 AI calls per pass (about 10–28 for a normal report).
+              </p>
+            </div>
+            <div className={config.consistencyMode === 'sections' ? 'opacity-40 pointer-events-none' : ''}>
+              <label className="block text-xs font-semibold text-text-medium uppercase tracking-wide mb-1">
+                Prompt passes: {config.consistencyPasses} · Votes needed: {Math.min(config.consistencyMinVotes, config.consistencyPasses)}
+              </label>
+              <div className="flex gap-3">
+                <select
+                  value={config.consistencyPasses}
+                  onChange={(e) => {
+                    const passes = Number(e.target.value);
+                    setConfig({ ...config, consistencyPasses: passes, consistencyMinVotes: Math.min(config.consistencyMinVotes, passes) });
+                  }}
+                  aria-label="Prompt passes"
+                  className="px-3 py-2 text-sm border border-border-light bg-input text-text-dark focus:outline-none focus:border-border-focus"
+                >
+                  {[1, 2, 3].map((n) => <option key={n} value={n}>{n} pass{n > 1 ? 'es' : ''}</option>)}
+                </select>
+                <select
+                  value={Math.min(config.consistencyMinVotes, config.consistencyPasses)}
+                  onChange={(e) => setConfig({ ...config, consistencyMinVotes: Number(e.target.value) })}
+                  aria-label="Votes needed"
+                  className="px-3 py-2 text-sm border border-border-light bg-input text-text-dark focus:outline-none focus:border-border-focus"
+                >
+                  {[1, 2, 3].filter((n) => n <= config.consistencyPasses).map((n) => (
+                    <option key={n} value={n}>{n} vote{n > 1 ? 's' : ''}</option>
+                  ))}
+                </select>
+              </div>
+              <label className="flex items-center gap-2 text-xs text-text-medium mt-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={!!config.pairwiseSameRegionOnly}
+                  onChange={(e) => setConfig({ ...config, pairwiseSameRegionOnly: e.target.checked })}
+                />
+                Only compare claims about the same anatomical region (fewer calls)
+              </label>
+              <p className="text-xs text-text-light mt-1">1 vote = flag if any wording finds a contradiction (highest recall). Tune on a development split, not the test set.</p>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <div className="bg-chrome-section px-3 py-1.5 mb-3">
+            <span className="text-white text-xs font-semibold uppercase tracking-wide">Confidence Intervals (F09)</span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-2xl">
+            <div>
+              <label className="block text-xs font-semibold text-text-medium uppercase tracking-wide mb-1">Self-consistency sampling</label>
+              <select
+                value={config.confidenceSampling}
+                onChange={(e) => setConfig({ ...config, confidenceSampling: e.target.value })}
+                className="w-full px-3 py-2 text-sm border border-border-light bg-input text-text-dark focus:outline-none focus:border-border-focus"
+              >
+                <option value="flagged">Uncertain / low-confidence claims only</option>
+                <option value="all">Every claim</option>
+                <option value="off">Off</option>
+              </select>
+            </div>
+            <div className={config.confidenceSampling === 'off' ? 'opacity-40 pointer-events-none' : ''}>
+              <label className="block text-xs font-semibold text-text-medium uppercase tracking-wide mb-1">
+                Samples per claim (k): {config.confidenceSamples}
+              </label>
+              <input type="range" min="3" max="10" step="1" value={config.confidenceSamples}
+                onChange={(e) => setConfig({ ...config, confidenceSamples: parseInt(e.target.value, 10) })}
+                className="w-full" />
+              <p className="text-xs text-text-light mt-1">
+                The verdict prompt is re-run k times at temperature 0.7; agreement is the confidence, with a 95% Wilson interval.
+              </p>
+            </div>
           </div>
         </div>
 
