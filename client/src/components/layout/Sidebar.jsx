@@ -1,7 +1,6 @@
 import { useNavigate, useLocation } from 'react-router-dom';
-import { Home, FileText, Sparkles, Settings, BarChart3, Shield } from 'lucide-react';
+import { Home, FileText, Sparkles, Settings, BarChart3, Shield, Users, Layers } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { Users } from 'lucide-react';
 
 export default function Sidebar({ onNavigate }) {
   const navigate = useNavigate();
@@ -12,13 +11,15 @@ export default function Sidebar({ onNavigate }) {
   { icon: Home, path: '/', title: 'Dashboard' },
   { icon: FileText, path: '/history', title: 'Reports' },
   { icon: Sparkles, path: '/upload', title: 'New Analysis' },
+  { icon: Layers, path: '/batch', title: 'Batch Analysis' },
   { icon: BarChart3, path: '/analytics', title: 'Analytics' },
-  { icon: Users, path: '/teams', label: 'Teams' },
+  { icon: Users, path: '/teams', title: 'Teams' },
   { icon: Settings, path: '/settings', title: 'Settings' },
   ...(user?.role === 'admin' ? [{ icon: Shield, path: '/admin', title: 'Admin Panel' }] : []),
 ];
 
-  const isActive = (path) => location.pathname === path;
+  const isActive = (path) =>
+    location.pathname === path || (path !== '/' && location.pathname.startsWith(`${path}/`));
 
   const handleClick = (path) => {
     navigate(path);

@@ -34,7 +34,8 @@ module.exports = { uploadImage };
 const deleteImage = async (publicId) => {
   if (!publicId) return false;
   try {
-    await cloudinary.uploader.destroy(publicId, { resource_type: 'image' });
+    // invalidate: true also clears cached CDN copies (F19 — permanently wiped)
+    await cloudinary.uploader.destroy(publicId, { resource_type: 'image', invalidate: true });
     return true;
   } catch (error) {
     console.error('Failed to delete Cloudinary image:', error.message);

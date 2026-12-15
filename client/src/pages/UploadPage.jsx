@@ -12,6 +12,8 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { createAnalysis } from '../api/analysisApi';
 import { getMyTeams } from '../api/teamApi';
+import { getMyRetention } from '../api/retentionApi';
+import DataHandlingNotice from '../components/common/DataHandlingNotice';
 import Layout from '../components/layout/Layout';
 import SectionHeader from '../components/common/SectionHeader';
 
@@ -31,10 +33,16 @@ export default function UploadPage() {
   const [teams, setTeams] = useState([]);
   const [teamId, setTeamId] = useState('');
 
+  // F19 — auto-deletion period shown in the data handling notice
+  const [retentionDays, setRetentionDays] = useState(null);
+
   useEffect(() => {
     getMyTeams()
       .then((data) => setTeams(data.teams || []))
       .catch(() => setTeams([]));
+    getMyRetention()
+      .then((data) => setRetentionDays(data.effectiveRetentionDays ?? null))
+      .catch(() => setRetentionDays(null));
   }, []);
 
   // ── UI state ──
@@ -319,7 +327,8 @@ export default function UploadPage() {
         )}
 
         {/* ── Submit Section ── */}
-        <div className="bg-panel rounded border border-border-light p-4">
+        <div className="bg-panel rounded border border-border-light p-4 space-y-3">
+          <DataHandlingNotice retentionDays={retentionDays} />
           <div className="flex items-center justify-between">
             {/* Readiness checklist */}
             <div className="flex items-center gap-4 text-xs">

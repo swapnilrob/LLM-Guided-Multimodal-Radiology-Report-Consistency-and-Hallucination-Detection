@@ -12,6 +12,7 @@ const publicUser = (user) => {
     accountStatus: user.accountStatus,
     storageQuotaUsed: user.storageQuotaUsed || 0,
     storageQuotaLimit: user.storageQuotaLimit,
+    retentionDays: user.retentionDays ?? null,
     lastLogin: user.lastLogin || null,
     createdAt: user.createdAt,
   };

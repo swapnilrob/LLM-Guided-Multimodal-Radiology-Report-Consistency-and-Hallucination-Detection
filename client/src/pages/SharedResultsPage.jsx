@@ -181,11 +181,11 @@ export default function SharedResultsPage() {
                     <div key={i} className="p-4">
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                         <div>
-                          <p className="text-xs font-semibold text-text-medium uppercase tracking-wide mb-1">Findings</p>
+                          <p className="text-xs font-semibold text-text-medium uppercase tracking-wide mb-1">{v.source === 'pairwise' ? 'Statement A' : 'Findings'}</p>
                           <div className="bg-red-50 border border-red-200 rounded-sm p-2.5 text-sm text-text-dark">{v.findingsSentence || 'N/A'}</div>
                         </div>
                         <div>
-                          <p className="text-xs font-semibold text-text-medium uppercase tracking-wide mb-1">Impression</p>
+                          <p className="text-xs font-semibold text-text-medium uppercase tracking-wide mb-1">{v.source === 'pairwise' ? 'Statement B' : 'Impression'}</p>
                           <div className="bg-orange-50 border border-orange-200 rounded-sm p-2.5 text-sm text-text-dark">{v.impressionSentence || 'N/A'}</div>
                         </div>
                       </div>

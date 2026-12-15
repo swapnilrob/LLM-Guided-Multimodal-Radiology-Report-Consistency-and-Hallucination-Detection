@@ -52,11 +52,15 @@ flowchart LR
 | 1 | **Claim Extraction** | `POST /claims/extract` | Report text | Atomic clinical claims, each tagged with an anatomical region |
 | 2 | **Hallucination Detection** | `POST /hallucination/detect` | X-ray image URL + all claims (one multimodal call) | Per-claim verdict (`supported` / `uncertain` / `hallucinated`), risk score (0–100), explanation |
 | 3 | **Anatomical Mapping** | Returned by the stage 2 call | Claim regions from stage 1 + the image | Bounding box per claim, as percentages of image width/height, drawn on the X-ray in the results view |
-| 4 | **Consistency Checking** | `POST /consistency/check` | Report text | Findings ↔ Impression contradictions, each with the two sentences and an explanation |
+| 4 | **Consistency Checking** | `POST /consistency/check` and/or `POST /consistency/pairwise` | Report text, or the extracted claims | Contradictions, each with the two sentences and an explanation. Mode chosen in Admin → Model Config: Findings vs Impression (default), pairwise claim comparison (every pair of claims, optional multi-pass voting), or both |
 | 5 | **Reliability Scoring** | Express backend (`pipelineService.js`) | Stage 2 verdicts + stage 4 violation count | Reliability score (0–100) |
 | 6 | **Report Correction** | `POST /correction/correct` | Original report + flagged claims + violations | Corrected report + list of changes. Runs only when at least one claim is not `supported` or a violation was found |
 
-Risk score meaning: 0 = fully supported by the image, 50 = cannot confirm or deny, 100 = clearly contradicted. Stages 1, 2 and 4 use temperature 0.2; stage 6 uses 0.3.
+Risk score meaning: 0 = fully supported by the image, 50 = cannot confirm or deny, 100 = clearly contradicted. Stages 1, 2 and 4 use temperature 0.2 (pairwise checks 0.0); stage 6 uses 0.3.
+
+**Confidence (F09).** Claims that come back `uncertain` or with a risk score of 30–70 are re-checked k = 5 times at temperature 0.7 (`POST /hallucination/resample`). The share of samples that agree with the verdict is stored as `confidence`, with a 95% Wilson interval in `confidenceInterval`. Admins can sample every claim or switch this off.
+
+**Attribution.** Each hallucinated claim is tagged `flaggedBy: 'stage2'`, each violation `flaggedBy: 'stage4'`, and every analysis stores `detectionSource` (stage2 / stage4 / both / none) and `pipelineMeta` (model and settings used).
 
 ### Reliability Score
 
@@ -76,15 +80,17 @@ The bands are provisional. Because the base score averages over all claims, a si
 
 ### Pipeline Status and Retries
 
-The backend updates `Analysis.status` as it runs: `processing` → `extracting_claims` → `detecting_hallucinations` → `checking_consistency` → `complete` (or `failed`). The frontend polls this every 3 seconds to show progress.
+The backend updates `Analysis.status` as it runs: `processing` → `extracting_claims` → `detecting_hallucinations` → `checking_consistency` → `generating_correction` → `complete` (or `failed`). Status changes are pushed over Socket.io; the progress page also polls every 10 seconds as a fallback.
 
-OpenRouter rate limits are handled in two layers: `aiService.js` retries a call up to 50 times, 3 seconds apart, when the AI service reports HTTP 429; if those are exhausted, `pipelineService.js` restarts that stage up to 3 times, 5 seconds apart.
+OpenRouter rate limits are handled in two layers. The AI service returns HTTP 429 (with `Retry-After` when the provider sends one) and retries an invalid-JSON answer once. `aiService.js` retries a 429 up to `AI_MAX_RETRIES` times (default 5) with exponential backoff and jitter, retries 502/503/504 twice, and never retries other 4xx errors; if the retries are exhausted, `pipelineService.js` restarts that stage up to 3 times. All numbers are env variables (see `.env.example`).
+
+**Batch analysis (F11).** `POST /api/batches` takes 2–10 image–report pairs; they are processed one after another and the batch page ranks them by reliability score.
 
 ---
 
 ## Evaluation
 
-The Pre-Thesis 2 evaluation ran the full pipeline (through the backend API) on 200 IU-Xray samples. Scripts live in `evaluation/scripts/` (currently on the `swapnil` branch).
+The Pre-Thesis 2 evaluation ran the full pipeline (through the backend API) on 200 IU-Xray samples. Scripts live in `evaluation/scripts/`; see `evaluation/README.md` for the full workflow (balanced test set, run ids, correction-quality and attribution scoring).
 
 **Data.** 200 reports from IU-Xray, one frontal X-ray each, converted to grayscale PNG and resized so the longest side is at most 1024 px. 100 reports were left unchanged and 100 were corrupted by a rule-based script (`build_ground_truth.py`, fixed random seed) with one of four error types: fabrication (32), negation (28), contradiction (39) and anatomy swap (1).
 
@@ -132,7 +138,8 @@ Mean reliability score: 94.3 for clean reports and 79.2 for corrupted reports. 3
 | **Authentication** | JWT access + refresh token pair; refresh token in an httpOnly cookie |
 | **Two-Factor Auth** | TOTP via Speakeasy with QR code enrollment |
 | **Data Encryption** | Report text encrypted at rest with AES-256-CBC (random IV per record) |
-| **Rate Limiting** | express-rate-limit: 100 requests / 15 min per IP on `/api`, 50 / 15 min on register and login |
+| **Rate Limiting** | express-rate-limit: 5 / min on login, register and 2FA; 10 new analyses / hour and 3 batches / hour per user; 300 requests / 15 min per IP on `/api` (all configurable in `.env`) |
+| **Data Retention** | Users choose auto-deletion after 7, 30 or 90 days; admins can set a system-wide limit. Deleting an analysis also removes its image, comments, feedback, annotations, shares and notifications |
 | **Upload Validation** | Multer with type and size checks (JPEG/PNG, 10 MB max) |
 | **Audit Logging** | Auth, 2FA, session, analysis and admin actions logged with user ID, IP and timestamp |
 | **RBAC** | Three roles: `general_user`, `clinician`, `admin`, enforced in middleware |
@@ -174,7 +181,9 @@ Mean reliability score: 94.3 for clean reports and 79.2 for corrupted reports. 3
 │   ├── services/
 │   │   ├── pipelineService.js      # 6-stage pipeline orchestrator + reliability score, step restarts
 │   │   ├── aiService.js            # HTTP client to FastAPI with 429 retry logic
-│   │   └── cloudinaryService.js    # Image upload
+│   │   ├── batchService.js         # F11 batch queue
+│   │   ├── analysisCleanupService.js # F19 auto-deletion, full delete (M7)
+│   │   └── cloudinaryService.js    # Image upload / delete
 │   ├── utils/                      # AES-256 encryption, audit logger
 │   └── server.js                   # Entry point
 │
@@ -182,13 +191,14 @@ Mean reliability score: 94.3 for clean reports and 79.2 for corrupted reports. 3
 │   ├── main.py                     # App + CORS + router registration
 │   ├── routers/
 │   │   ├── claims.py               # POST /claims/extract           (stage 1)
-│   │   ├── hallucination.py        # POST /hallucination/detect     (stages 2 + 3)
-│   │   ├── consistency.py          # POST /consistency/check        (stage 4)
+│   │   ├── hallucination.py        # POST /hallucination/detect     (stages 2 + 3), /hallucination/resample (F09)
+│   │   ├── consistency.py          # POST /consistency/check        (stage 4), /consistency/pairwise
 │   │   ├── correction.py           # POST /correction/correct       (stage 6)
-│   │   └── gemini_client.py        # OpenRouter client (OpenAI SDK); name kept from an earlier Gemini version
+│   │   └── llm_client.py           # OpenRouter client (OpenAI SDK), JSON retry, HTTP 429 mapping
+│   ├── tests/                      # pytest
 │   └── requirements.txt
 │
-├── evaluation/                     # IU-Xray evaluation (on the `swapnil` branch)
+├── evaluation/                     # IU-Xray evaluation (see evaluation/README.md)
 │   ├── scripts/                    # subset selection, image prep, ground truth, run + score, charts
 │   └── charts/                     # confusion matrix, detection by type, metrics, score distribution
 │
@@ -228,7 +238,7 @@ Fill in these values in `.env`:
 PORT=5000
 NODE_ENV=development
 CLIENT_URL=http://localhost:3000
-MONGODB_URI=mongodb://localhost:27017/radiology_detector
+MONGODB_URI=mongodb://localhost:27017/radiology-hallucination-detector
 
 # Auth
 JWT_SECRET=<random-string-32-chars-min>
@@ -247,9 +257,7 @@ AI_MODEL=google/gemma-4-31b-it:free
 # Encryption (generate: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")
 ENCRYPTION_KEY=<64-char-hex-string>
 
-# Email (optional, for notifications)
-EMAIL_USER=your_email@example.com
-EMAIL_PASS=your_app_password
+# Email: reserved for email notifications, not used by the code yet
 
 # Frontend
 REACT_APP_API_URL=http://localhost:5000
@@ -280,6 +288,24 @@ npm start
 ```
 
 The app opens at `http://localhost:3000`.
+
+### Tests
+
+```bash
+cd server && npm test                                   # Jest + Supertest (no database needed)
+cd client && npm test -- --watchAll=false               # React Testing Library
+cd ai-service && pip install -r requirements-dev.txt && python -m pytest -q
+```
+
+The same checks run on GitHub Actions for every push and pull request (`.github/workflows/ci.yml`).
+
+### Docker
+
+```bash
+docker compose up --build      # MongoDB, AI service, backend and frontend
+```
+
+`server/.env` and `ai-service/.env` must exist; the compose file points the backend at the `mongo` and `ai-service` containers.
 
 ---
 
@@ -380,12 +406,13 @@ Stage 5 (reliability scoring) has no endpoint; it is computed in the backend.
 - Analysis history and analytics pages
 - Admin panel (users, model config, quotas, metrics, audit logs, announcements, feedback, research export)
 - PDF export of analysis results
+- Batch analysis (F11), calibrated per-claim confidence (F09), diff-style report comparison with per-change accept/reject (F27), auto-deletion and retention (F19)
+- Automated tests (Jest, React Testing Library, pytest), Docker Compose and GitHub Actions CI
 - Pre-Thesis 2 evaluation on 200 IU-Xray samples (see [Evaluation](#evaluation))
 
 **In Progress:**
-- Better contradiction detection (multi-pass prompting, a dedicated NLI model)
-- Measuring correction quality against the original uncorrupted reports
-- Calibrated per-claim confidence (`confidenceInterval` is stored but not yet filled)
+- Re-running the evaluation with the balanced test set, pairwise consistency checking and correction-quality scoring (the code is in place; see `evaluation/README.md`)
+- A dedicated NLI model for contradiction detection (fallback if pairwise checking is not enough)
 - Larger, balanced evaluation (MIMIC-CXR)
 - Collaboration features : report sharing, clinician annotations, team workspaces, live comments, AI verdict feedback, institutional REST API with Swagger
 - Deployment to cloud infrastructure

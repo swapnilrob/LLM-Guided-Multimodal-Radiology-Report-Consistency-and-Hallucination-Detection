@@ -29,3 +29,7 @@ export const getFeedback = (params) => API.get('/admin/feedback', { params });
 
 // ── Research Export (F39) ──────────────────────────────────
 export const getResearchExport = (params) => API.get('/admin/research-export', { params });
+
+// ── Data retention policy (F19) ────────────────────────────
+export const getRetentionPolicy    = () => API.get('/admin/retention-policy');
+export const updateRetentionPolicy = (retentionDays) => API.put('/admin/retention-policy', { retentionDays });

@@ -37,6 +37,33 @@ const modelConfigSchema = new mongoose.Schema(
     hallucinationDetectionEnabled: { type: Boolean, default: true },
     consistencyCheckEnabled: { type: Boolean, default: true },
     correctionEnabled: { type: Boolean, default: true },
+
+    // Stage 4 mode (Code Fix Guide Part 6):
+    //   sections → Findings vs Impression only (the original behaviour)
+    //   pairwise → every pair of extracted claims is compared
+    //   both     → union of the two
+    consistencyMode: {
+      type: String,
+      enum: ['sections', 'pairwise', 'both'],
+      default: 'sections',
+    },
+    // Multi-pass voting for pairwise mode: prompt wordings to run (1–3) and
+    // how many must agree for a pair to be flagged (1 = OR-logic, best recall)
+    consistencyPasses: { type: Number, default: 1, min: 1, max: 3 },
+    consistencyMinVotes: { type: Number, default: 1, min: 1, max: 3 },
+    // Only compare claims whose anatomical regions overlap (fewer AI calls)
+    pairwiseSameRegionOnly: { type: Boolean, default: false },
+
+    // F09 — self-consistency sampling for calibrated confidence:
+    //   off     → no confidence values
+    //   flagged → resample only claims that are uncertain or low-confidence (risk 30–70)
+    //   all     → resample every claim (k extra AI calls per analysis)
+    confidenceSampling: {
+      type: String,
+      enum: ['off', 'flagged', 'all'],
+      default: 'flagged',
+    },
+    confidenceSamples: { type: Number, default: 5, min: 3, max: 10 },
     updatedBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',

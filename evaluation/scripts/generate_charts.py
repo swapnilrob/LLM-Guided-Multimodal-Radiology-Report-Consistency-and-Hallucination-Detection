@@ -1,23 +1,37 @@
 """
 Generate thesis charts from evaluation results.
 Run from: evaluation/ directory
-Output: evaluation/charts/ folder
+Output: evaluation/charts/ folder (or --charts-dir)
+
+    python scripts/generate_charts.py
+    python scripts/generate_charts.py --run-id run1          # uses evaluation_results_run1.csv
 """
 
-import pandas as pd
-import numpy as np
-import matplotlib.pyplot as plt
-import matplotlib
-matplotlib.use('Agg')
-
+import argparse
+import sys
 from pathlib import Path
 
-SUBSET_DIR = Path("data/subset")
-CHARTS_DIR = Path("charts")
-CHARTS_DIR.mkdir(exist_ok=True)
+import matplotlib
+matplotlib.use("Agg")  # must be set before pyplot is imported
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from eval_utils import SUBSET_DIR, output_suffix  # noqa: E402
+
+parser = argparse.ArgumentParser(description="Draw the evaluation charts.")
+parser.add_argument("--run-id", default=None, help="Run id used with score_results.py")
+parser.add_argument("--charts-dir", default=None, help="Output folder (default charts/ or charts/<run-id>/)")
+args = parser.parse_args()
+
+CHARTS_DIR = Path(args.charts_dir) if args.charts_dir else (
+    Path("charts") / args.run_id if args.run_id else Path("charts")
+)
+CHARTS_DIR.mkdir(parents=True, exist_ok=True)
 
 # Load data
-df = pd.read_csv(SUBSET_DIR / "evaluation_results.csv")
+df = pd.read_csv(SUBSET_DIR / f"evaluation_results{output_suffix(args.run_id)}.csv")
 
 # ── 1. Confusion Matrix Heatmap ──────────────────────────────────────
 

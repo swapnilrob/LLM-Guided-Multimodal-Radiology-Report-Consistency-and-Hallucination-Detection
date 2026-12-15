@@ -14,7 +14,6 @@ import { useAuth } from '../context/AuthContext';
 import { getAnalyses, deleteAnalysis } from '../api/analysisApi';
 import Layout from '../components/layout/Layout';
 import StatusBadge from '../components/common/StatusBadge';
-import ReliabilityGauge from '../components/common/ReliabilityGauge';
 
 export default function DashboardPage() {
   const { user, token, logout } = useAuth();

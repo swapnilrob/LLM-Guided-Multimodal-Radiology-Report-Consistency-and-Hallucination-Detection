@@ -1,0 +1,10 @@
+# Evaluation scripts (run from the evaluation/ folder inside a venv)
+pandas>=2.2
+numpy>=1.26
+matplotlib>=3.8
+requests>=2.31
+pillow>=10.0
+tqdm>=4.66
+# Optional: used by score_results.py for the Mann–Whitney test when installed
+# (a built-in fallback gives almost the same p-value without it)
+scipy>=1.11

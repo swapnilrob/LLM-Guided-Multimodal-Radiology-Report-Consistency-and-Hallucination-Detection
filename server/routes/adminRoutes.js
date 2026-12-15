@@ -17,6 +17,7 @@ const {
   getFeedback,
   getResearchExport,
 } = require('../controllers/adminController');
+const { getRetentionPolicy, updateRetentionPolicy } = require('../controllers/retentionController');
 
 // All admin routes require login AND admin role
 router.use(protect);
@@ -45,6 +46,10 @@ router.put('/model-config',  updateModelConfig);
 
 // ── F36 — Quota ─────────────────────────────────────────────
 router.patch('/users/:id/quota', updateUserQuota);
+
+// ── F19 — System-wide retention policy ─────────────────────
+router.get('/retention-policy', getRetentionPolicy);
+router.put('/retention-policy', updateRetentionPolicy);
 
 // ── F38 — Feedback ──────────────────────────────────────────
 router.get('/feedback', getFeedback);

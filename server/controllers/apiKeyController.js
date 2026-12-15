@@ -1,5 +1,4 @@
 const crypto = require('crypto');
-const { v4: uuidv4 } = require('uuid');
 const ApiKey = require('../models/ApiKey');
 
 // POST /api/api-keys — generate a new API key
@@ -15,7 +14,8 @@ const generateApiKey = async (req, res, next) => {
     }
 
     // Generate the raw key
-    const rawKey = `rh_${uuidv4().replace(/-/g, '')}`;
+    // crypto.randomUUID() is a v4 UUID (the uuid package is ESM-only and breaks Jest)
+    const rawKey = `rh_${crypto.randomUUID().replace(/-/g, '')}`;
     const keyPrefix = rawKey.substring(0, 10);
     const keyHash = crypto.createHash('sha256').update(rawKey).digest('hex');
 

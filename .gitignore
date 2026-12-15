@@ -35,6 +35,24 @@ Thumbs.db
 .vscode/*
 !.vscode/extensions.json
 
+.pytest_cache/
+**/.pytest_cache/
+server/coverage/
 
-evaluation/data/
+# Evaluation-time overrides (raised rate limits etc.) — see server/.env.evaluation.example
+.env.evaluation
+**/.env.evaluation
+
+# Evaluation data: the raw dataset and the images stay out of git, but the
+# small files needed to recompute the reported numbers are committed (E2).
+evaluation/data/*
+!evaluation/data/subset/
+evaluation/data/subset/*
+!evaluation/data/subset/ground_truth.csv
+!evaluation/data/subset/ground_truth_balanced.csv
+!evaluation/data/subset/pipeline_results.json
+!evaluation/data/subset/runs/
+evaluation/data/subset/runs/*
+!evaluation/data/subset/runs/*.json
 evaluation/venv/
+evaluation/charts/*/

@@ -20,6 +20,7 @@ import { changePassword, setupTwoFactor, confirmTwoFactor, disableTwoFactor } fr
 import { getMySessions, revokeSession, revokeAllSessions } from '../api/sessionApi';
 import Layout from '../components/layout/Layout';
 import SectionHeader from '../components/common/SectionHeader';
+import DataRetentionPanel from '../components/settings/DataRetentionPanel';
 
 const inputClass =
   'w-full bg-input-bg border border-border-light rounded px-3 py-2.5 text-sm text-text-dark placeholder:text-text-light ' +
@@ -565,6 +566,9 @@ export default function SettingsPage() {
             </div>
           </div>
         </div>
+
+        {/* SECTION 5: DATA RETENTION (F19) */}
+        <DataRetentionPanel number="5" />
       </div>
     </Layout>
   );

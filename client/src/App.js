@@ -16,6 +16,8 @@ import TwoFactorPage from './pages/TwoFactorPage';
 import AnalyticsPage from './pages/AnalyticsPage';
 import SharedResultsPage from './pages/SharedResultsPage';
 import TeamsPage from './pages/TeamsPage';
+import BatchPage from './pages/BatchPage';
+import BatchResultsPage from './pages/BatchResultsPage';
 
 // ── Protected Route wrapper ──
 // Waits while a previous session is being restored (H2), then sends signed-out
@@ -39,6 +41,18 @@ function ProtectedRoute({ children }) {
   }
 
   return children;
+}
+
+// ── Admin-only route (M21) ──
+// Signed-in users without the admin role are sent to the dashboard instead of
+// opening a page whose API calls would all fail with 403.
+function AdminRoute({ children }) {
+  const { user } = useAuth();
+  return (
+    <ProtectedRoute>
+      {user?.role === 'admin' ? children : <Navigate to="/" replace />}
+    </ProtectedRoute>
+  );
 }
 
 // ── Main App ──
@@ -106,6 +120,23 @@ function App() {
                 </ProtectedRoute>
               }
             />
+            {/* F11 — batch analysis */}
+            <Route
+              path="/batch"
+              element={
+                <ProtectedRoute>
+                  <BatchPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/batch/:id"
+              element={
+                <ProtectedRoute>
+                  <BatchResultsPage />
+                </ProtectedRoute>
+              }
+            />
 
 
             <Route
@@ -120,9 +151,9 @@ function App() {
             <Route
               path="/admin"
               element={
-                <ProtectedRoute>
+                <AdminRoute>
                   <AdminPage />
-                </ProtectedRoute>
+                </AdminRoute>
               }
             />
             <Route

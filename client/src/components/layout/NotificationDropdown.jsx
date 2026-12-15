@@ -23,6 +23,7 @@ const TITLES = {
   quota_warning: 'Storage almost full',
   new_device: 'New sign-in',
   batch_complete: 'Batch complete',
+  data_deleted: 'Data deleted (retention)',
 };
 
 export default function NotificationDropdown() {
@@ -76,6 +77,7 @@ export default function NotificationDropdown() {
       case 'announcement': return <Megaphone className="w-4 h-4 text-accent-teal shrink-0" />;
       case 'new_device': return <Monitor className="w-4 h-4 text-status-mismatch shrink-0" />;
       case 'batch_complete': return <Info className="w-4 h-4 text-accent-teal shrink-0" />;
+      case 'data_deleted': return <HardDrive className="w-4 h-4 text-text-medium shrink-0" />;
       default: return <FileText className="w-4 h-4 text-text-medium shrink-0" />;
     }
   };
