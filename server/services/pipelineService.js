@@ -2,6 +2,7 @@ const Analysis = require('../models/Analysis');
 const ModelConfig = require('../models/ModelConfig');
 const { decrypt } = require('../utils/encryption');
 const { notify } = require('../utils/notify');
+const { getImageUrl } = require('../utils/imageAccess');
 const { getIO, userRoom } = require('../utils/realtime');
 const { wilsonInterval } = require('../utils/stats');
 const { normalizeVerdict, normalizeRiskScore } = require('../utils/verdicts');
@@ -275,7 +276,7 @@ const runPipeline = async (analysisId, { notifyUser = true } = {}) => {
     let verdicts;
     if (enabled('hallucinationDetectionEnabled') && claims.length > 0) {
       const hallucinationResult = await runWithRestart('detectHallucinations', () =>
-        detectHallucinations(analysis.imageUrl, claims, aiOptions)
+        detectHallucinations(getImageUrl(analysis), claims, aiOptions)
       );
       verdicts = normalizeVerdicts(hallucinationResult.verdicts);
     } else {
@@ -303,7 +304,7 @@ const runPipeline = async (analysisId, { notifyUser = true } = {}) => {
           anatomical_region: verdicts[i].anatomical_region || null,
         }));
         const sampled = await runWithRestart('resampleVerdicts', () =>
-          resampleVerdicts(analysis.imageUrl, resampleClaims, {
+          resampleVerdicts(getImageUrl(analysis), resampleClaims, {
             samples: confidenceSamples,
             temperature: SAMPLING_TEMPERATURE,
             model: aiOptions.model,

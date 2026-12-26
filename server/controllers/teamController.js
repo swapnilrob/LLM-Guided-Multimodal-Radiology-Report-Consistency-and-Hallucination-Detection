@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const mongoose = require('mongoose');
 const Team = require('../models/Team');
 const Analysis = require('../models/Analysis');
+const { getImageUrl, IMAGE_FIELDS } = require('../utils/imageAccess');
 
 const invalidTeamId = (req, res) => {
   if (!mongoose.isValidObjectId(req.params.teamId)) {
@@ -140,7 +141,7 @@ const getTeamAnalyses = async (req, res, next) => {
 
     const analyses = await Analysis.find({ team: team._id })
       .populate('user', 'fullName email')
-      .select('user imageUrl reliabilityScore status createdAt claims')
+      .select(`user ${IMAGE_FIELDS} reliabilityScore status createdAt claims`)
       .sort({ createdAt: -1 })
       .limit(100);
 
@@ -148,7 +149,7 @@ const getTeamAnalyses = async (req, res, next) => {
     const result = analyses.map((a) => ({
       _id: a._id,
       user: a.user,
-      imageUrl: a.imageUrl,
+      imageUrl: getImageUrl(a),
       reliabilityScore: a.reliabilityScore,
       status: a.status,
       createdAt: a.createdAt,

@@ -1,6 +1,7 @@
 const Analysis = require('../models/Analysis');
 const Team = require('../models/Team');
 const { decrypt } = require('../utils/encryption');
+const { getImageUrl, IMAGE_FIELDS } = require('../utils/imageAccess');
 
 // GET /api/v1/analyses — list analyses for the API key owner
 const listAnalyses = async (req, res, next) => {
@@ -17,7 +18,7 @@ const listAnalyses = async (req, res, next) => {
 
     const [analyses, total] = await Promise.all([
       Analysis.find(filter)
-        .select('imageUrl reliabilityScore status createdAt claims consistencyViolations')
+        .select(`${IMAGE_FIELDS} reliabilityScore status createdAt claims consistencyViolations`)
         .sort({ createdAt: -1 })
         .skip(pageOffset)
         .limit(pageLimit),
@@ -26,7 +27,7 @@ const listAnalyses = async (req, res, next) => {
 
     const result = analyses.map((a) => ({
       id: a._id,
-      imageUrl: a.imageUrl,
+      imageUrl: getImageUrl(a),
       reliabilityScore: a.reliabilityScore,
       status: a.status,
       claimCount: a.claims?.length || 0,
@@ -68,7 +69,7 @@ const getAnalysisDetail = async (req, res, next) => {
       success: true,
       analysis: {
         id: analysis._id,
-        imageUrl: analysis.imageUrl,
+        imageUrl: getImageUrl(analysis),
         originalReportText: decryptedReport,
         correctedReportText: analysis.correctedReportText || null,
         reliabilityScore: analysis.reliabilityScore,

@@ -192,6 +192,16 @@ const analysisSchema = new mongoose.Schema(
       type: String,
       default: null,
     },
+    // F15 — 'authenticated' images have no public URL (see utils/imageAccess.js)
+    imageDelivery: {
+      type: String,
+      enum: ['upload', 'authenticated'],
+      default: 'upload',
+    },
+    imageFormat: {
+      type: String,
+      default: null,
+    },
     // H3 — size of the uploaded image in bytes (counted against the user's quota)
     imageBytes: {
       type: Number,

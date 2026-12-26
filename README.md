@@ -140,7 +140,8 @@ Mean reliability score: 94.3 for clean reports and 79.2 for corrupted reports. 3
 | **Data Encryption** | Report text encrypted at rest with AES-256-CBC (random IV per record) |
 | **Rate Limiting** | express-rate-limit: 5 / min on login, register and 2FA; 10 new analyses / hour and 3 batches / hour per user; 300 requests / 15 min per IP on `/api` (all configurable in `.env`) |
 | **Data Retention** | Users choose auto-deletion after 7, 30 or 90 days; admins can set a system-wide limit. Deleting an analysis also removes its image, comments, feedback, annotations, shares and notifications |
-| **Upload Validation** | Multer with type and size checks (JPEG/PNG, 10 MB max) |
+| **Upload Validation** | Multer with type and size checks (JPEG/PNG, 10 MB max) plus a file-signature (magic byte) check |
+| **Private Images** | Optional (`CLOUDINARY_SIGNED_URLS=true`): new X-rays have no public URL and are served through signed links that expire |
 | **Audit Logging** | Auth, 2FA, session, analysis and admin actions logged with user ID, IP and timestamp |
 | **RBAC** | Three roles: `general_user`, `clinician`, `admin`, enforced in middleware |
 

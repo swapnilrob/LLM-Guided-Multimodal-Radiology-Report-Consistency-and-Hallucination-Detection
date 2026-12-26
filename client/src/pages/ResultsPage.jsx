@@ -185,7 +185,7 @@ export default function ResultsPage() {
               </button>
             )}
             <button
-              onClick={() => exportAnalysisPdf(analysis)}
+              onClick={() => exportAnalysisPdf(analysis, { user, annotations })}
               className="flex items-center gap-1.5 px-3 py-1.5 border border-border-light rounded text-xs font-medium text-text-medium hover:text-text-dark hover:border-accent-teal transition-colors"
             >
               <Download className="w-3.5 h-3.5" />

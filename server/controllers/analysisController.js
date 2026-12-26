@@ -7,6 +7,7 @@ const { encrypt, decrypt } = require('../utils/encryption');
 const { logAction } = require('../utils/auditLogger');
 const { runPipeline } = require('../services/pipelineService');
 const { canAccessAnalysis } = require('../utils/accessControl');
+const { getImageUrl, imageFieldsFromUpload } = require('../utils/imageAccess');
 const { serializeAnalysis } = require('../utils/serializeAnalysis');
 const { notify } = require('../utils/notify');
 const { expiryDate } = require('../utils/retention');
@@ -93,8 +94,7 @@ const createAnalysis = async (req, res, next) => {
     const analysis = await Analysis.create({
       user: req.user._id,
       team,
-      imageUrl: uploadResult.secure_url,
-      cloudinaryPublicId: uploadResult.public_id || null,
+      ...imageFieldsFromUpload(uploadResult),
       imageBytes: fileBytes,
       originalReportText: encrypt(reportText),
       status: 'processing',
@@ -126,7 +126,7 @@ const createAnalysis = async (req, res, next) => {
       analysis: {
         _id: analysis._id,
         id: analysis._id,
-        imageUrl: analysis.imageUrl,
+        imageUrl: getImageUrl(analysis),
         status: analysis.status,
         team: analysis.team,
         expiresAt: analysis.expiresAt,
@@ -143,18 +143,36 @@ const createAnalysis = async (req, res, next) => {
   }
 };
 
+// Report text for the list pages. One unreadable record (e.g. saved with an
+// older encryption key) must not break the whole list.
+const readReportText = (encrypted) => {
+  try {
+    return encrypted ? decrypt(encrypted) : '';
+  } catch {
+    return '';
+  }
+};
+
 // --- Get all analyses of the logged-in user ---
+// Each item has the report text and the claim verdicts, which the Dashboard,
+// History and Analytics pages use for excerpts, search and hallucination counts.
 const getMyAnalyses = async (req, res, next) => {
   try {
     const analyses = await Analysis.find({ user: req.user._id })
-      .select('-originalReportText -correctedReportText -claims -consistencyViolations -clinicianDecision.finalReportText -cloudinaryPublicId')
+      .select(
+        'user team batch status reliabilityScore originalReportText claims._id claims.verdict errorMessage expiresAt createdAt updatedAt'
+      )
       .populate('team', 'name')
-      .sort({ createdAt: -1 });
+      .sort({ createdAt: -1 })
+      .lean();
 
     res.status(200).json({
       success: true,
       count: analyses.length,
-      analyses,
+      analyses: analyses.map(({ originalReportText, ...analysis }) => ({
+        ...analysis,
+        reportText: readReportText(originalReportText),
+      })),
     });
   } catch (error) {
     next(error);

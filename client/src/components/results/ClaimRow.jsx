@@ -213,7 +213,7 @@ export default function ClaimRow({
             </div>
           )}
 
-          {claim.boundingBox && (
+          {typeof claim.boundingBox?.x === 'number' && (
             <div className="mt-2 text-xs text-text-light">
               Bounding box: x={claim.boundingBox.x}%, y={claim.boundingBox.y}%,
               w={claim.boundingBox.width}%, h={claim.boundingBox.height}%

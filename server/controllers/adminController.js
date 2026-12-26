@@ -206,26 +206,32 @@ const deleteUser = async (req, res, next) => {
 // ── F35 — Get Audit Logs ────────────────────────────────────
 const getAuditLogs = async (req, res, next) => {
   try {
-    const { action, search, limit = 100 } = req.query;
+    const { action, search } = req.query;
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 100, 1), 1000);
 
     const query = {};
-    if (action) query.actionType = action;
+    if (action) query.actionType = String(action);
+
+    // The search runs in the database, so it covers the whole log and not
+    // only the newest entries
+    if (search) {
+      const pattern = { $regex: escapeRegex(search), $options: 'i' };
+      const users = await User.find({ $or: [{ fullName: pattern }, { email: pattern }] })
+        .select('_id')
+        .lean();
+      query.$or = [
+        { user: { $in: users.map((u) => u._id) } },
+        { ipAddress: pattern },
+        { actionType: pattern },
+      ];
+    }
 
     const logs = await AuditLog.find(query)
       .populate('user', 'fullName email')
       .sort({ createdAt: -1 })
-      .limit(Number(limit));
+      .limit(limit);
 
-    // Apply search filter on populated data
-    const filtered = search
-      ? logs.filter((l) =>
-          l.user?.fullName?.toLowerCase().includes(search.toLowerCase()) ||
-          l.ipAddress?.includes(search) ||
-          l.actionType?.toLowerCase().includes(search.toLowerCase())
-        )
-      : logs;
-
-    res.status(200).json({ success: true, data: filtered });
+    res.status(200).json({ success: true, data: logs });
   } catch (error) {
     next(error);
   }
@@ -517,6 +523,21 @@ const getFeedback = async (req, res, next) => {
 };
 
 // ── F39 — Research Export ───────────────────────────────────
+// Number of claims in one analysis whose verdict is "hallucinated"
+const HALLUCINATED_CLAIM_COUNT = {
+  $size: {
+    $filter: {
+      input: { $ifNull: ['$claims', []] },
+      as: 'claim',
+      cond: { $eq: ['$$claim.verdict', 'hallucinated'] },
+    },
+  },
+};
+
+// "2026-12-25" as an end date means the whole of that day
+const endOfRange = (value) =>
+  new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T23:59:59.999Z` : value);
+
 const getResearchExport = async (req, res, next) => {
   try {
     const { dateFrom, dateTo } = req.query;
@@ -525,7 +546,7 @@ const getResearchExport = async (req, res, next) => {
     if (dateFrom || dateTo) {
       matchStage.createdAt = {};
       if (dateFrom) matchStage.createdAt.$gte = new Date(dateFrom);
-      if (dateTo)   matchStage.createdAt.$lte = new Date(dateTo);
+      if (dateTo)   matchStage.createdAt.$lte = endOfRange(dateTo);
     }
 
     const summary = await Analysis.aggregate([
@@ -535,7 +556,7 @@ const getResearchExport = async (req, res, next) => {
           _id: null,
           totalAnalyses:              { $sum: 1 },
           avgReliabilityScore:        { $avg: '$reliabilityScore' },
-          totalHallucinations:        { $sum: { $size: { $ifNull: ['$hallucinations', []] } } },
+          totalHallucinations:        { $sum: HALLUCINATED_CLAIM_COUNT },
           totalConsistencyViolations: { $sum: { $size: { $ifNull: ['$consistencyViolations', []] } } },
         },
       },
@@ -548,7 +569,7 @@ const getResearchExport = async (req, res, next) => {
           _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt' } },
           totalAnalyses:        { $sum: 1 },
           avgScore:             { $avg: '$reliabilityScore' },
-          hallucinationsDetected:    { $sum: { $size: { $ifNull: ['$hallucinations', []] } } },
+          hallucinationsDetected:    { $sum: HALLUCINATED_CLAIM_COUNT },
           consistencyViolations:     { $sum: { $size: { $ifNull: ['$consistencyViolations', []] } } },
         },
       },
