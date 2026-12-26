@@ -87,7 +87,7 @@ describe('deleting an analysis removes everything linked to it (M7)', () => {
     });
     expect(Batch.updateOne).toHaveBeenCalledWith({ _id: analysis.batch }, { $pull: { analyses: analysis._id } });
     expect(User.updateOne).toHaveBeenCalledWith({ _id: analysis.user }, { $inc: { storageQuotaUsed: -2048 } });
-    expect(deleteImage).toHaveBeenCalledWith('radiology-xrays/abc');
+    expect(deleteImage).toHaveBeenCalledWith('radiology-xrays/abc', 'upload');
   });
 
   test('an analysis that is already gone is skipped', async () => {

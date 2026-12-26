@@ -1,4 +1,5 @@
 const { decrypt } = require('./encryption');
+const { getImageUrl } = require('./imageAccess');
 
 /**
  * Turns an Analysis document into the object sent to the browser:
@@ -21,8 +22,12 @@ const serializeAnalysis = (analysis, extra = {}) => {
     };
   }
 
+  obj.imageUrl = getImageUrl(obj); // F15 — signed link for private images
+
   // Internal storage details the client does not need
   delete obj.cloudinaryPublicId;
+  delete obj.imageDelivery;
+  delete obj.imageFormat;
 
   const { includeOwner, ...rest } = extra;
   if (includeOwner === false) {

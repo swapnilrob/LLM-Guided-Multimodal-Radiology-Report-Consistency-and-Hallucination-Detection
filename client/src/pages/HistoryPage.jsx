@@ -21,6 +21,9 @@ import StatusBadge from '../components/common/StatusBadge';
 
 const PAGE_SIZE = 8;
 
+const getHallucinationCount = (analysis) =>
+  (analysis.claims || []).filter((c) => c.verdict === 'hallucinated').length;
+
 export default function HistoryPage() {
   const { token, logout } = useAuth();
   const navigate = useNavigate();
@@ -80,8 +83,8 @@ export default function HistoryPage() {
           bVal = b.status || '';
           break;
         case 'claims':
-          aVal = (a.claims || []).length;
-          bVal = (b.claims || []).length;
+          aVal = getHallucinationCount(a);
+          bVal = getHallucinationCount(b);
           break;
         default:
           return 0;
@@ -137,11 +140,6 @@ export default function HistoryPage() {
     if (analysis.reliabilityScore <= 35) return 'hallucinated';
     if (analysis.reliabilityScore <= 65) return 'mismatch';
     return 'verified';
-  };
-
-  const getHallucinationCount = (analysis) => {
-    if (!analysis.claims) return 0;
-    return analysis.claims.filter((c) => c.verdict === 'hallucinated').length;
   };
 
   const handleDelete = async (analysisId, e) => {

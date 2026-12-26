@@ -1,10 +1,15 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { Fragment, useState, useEffect, useCallback, useRef } from 'react';
 import { Search, Download, AlertTriangle, RefreshCw, ChevronDown, ChevronUp } from 'lucide-react';
 import { getAuditLogs } from '../../api/adminApi';
 
 const ACTION_TYPES = [
-  'all', 'login', 'logout', 'register', 'upload', 'analysis_complete',
-  'role_change', 'user_deleted', 'user_suspended', 'password_change',
+  'all', 'login', 'login_2fa_failed', 'logout', 'register', 'password_change',
+  '2fa_enabled', '2fa_disabled', 'session_revoked', 'sessions_revoked_all',
+  'analysis_created', 'batch_created', 'analysis_deleted', 'clinician_decision',
+  'analysis_shared', 'share_revoked', 'analysis_team_changed',
+  'role_change', 'user_suspended', 'user_deleted', 'quota_updated',
+  'model_config_updated', 'announcement_created',
+  'retention_updated', 'retention_policy_updated',
 ];
 
 function ActionBadge({ action }) {
@@ -12,8 +17,10 @@ function ActionBadge({ action }) {
     login:              'bg-status-verified text-white',
     logout:             'bg-border-light text-text-medium',
     register:           'bg-accent-teal text-white',
-    upload:             'bg-status-uncertain text-text-dark',
-    analysis_complete:  'bg-status-verified text-white',
+    analysis_created:   'bg-status-uncertain text-text-dark',
+    batch_created:      'bg-status-uncertain text-text-dark',
+    login_2fa_failed:   'bg-status-hallucinated text-white',
+    analysis_deleted:   'bg-status-mismatch text-white',
     role_change:        'bg-status-mismatch text-white',
     user_deleted:       'bg-status-hallucinated text-white',
     user_suspended:     'bg-status-hallucinated text-white',
@@ -25,6 +32,14 @@ function ActionBadge({ action }) {
     </span>
   );
 }
+
+// Quotes a CSV value. A leading = + - @ is escaped so that spreadsheet programs
+// do not run user-supplied text as a formula.
+const csvCell = (value) => {
+  const text = String(value ?? '');
+  const safe = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+  return `"${safe.replace(/"/g, '""')}"`;
+};
 
 export default function AuditLogViewer() {
   const [logs, setLogs]         = useState([]);
@@ -58,9 +73,16 @@ export default function AuditLogViewer() {
 
   // CSV export
   const exportCSV = () => {
-    const header = 'Action,User,IP Address,Timestamp\n';
-    const rows = logs.map((l) =>
-      `${l.action},${l.userId?.fullName ?? 'Unknown'},${l.ipAddress ?? '—'},${new Date(l.createdAt).toLocaleString()}`
+    const header = 'Action,User,Email,IP Address,Timestamp,Details\n';
+    const rows = filtered.map((l) =>
+      [
+        l.actionType,
+        l.user?.fullName ?? 'Unknown',
+        l.user?.email ?? '',
+        l.ipAddress ?? '',
+        l.createdAt ? new Date(l.createdAt).toISOString() : '',
+        JSON.stringify(l.details ?? {}),
+      ].map(csvCell).join(',')
     ).join('\n');
     const blob = new Blob([header + rows], { type: 'text/csv' });
     const url  = URL.createObjectURL(blob);
@@ -74,8 +96,10 @@ export default function AuditLogViewer() {
   const filtered = logs.filter((l) => {
     const term = search.toLowerCase();
     return (
-      l.action?.toLowerCase().includes(term) ||
-      l.userId?.fullName?.toLowerCase().includes(term) ||
+      !term ||
+      l.actionType?.toLowerCase().includes(term) ||
+      l.user?.fullName?.toLowerCase().includes(term) ||
+      l.user?.email?.toLowerCase().includes(term) ||
       l.ipAddress?.includes(term)
     );
   });
@@ -97,9 +121,10 @@ export default function AuditLogViewer() {
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-light" />
             <input
               type="text"
-              placeholder="Search user or IP..."
+              placeholder="Search user, action or IP (Enter = whole log)"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') fetchLogs(); }}
               className="w-full pl-9 pr-3 py-2 text-sm border border-border-light bg-input
                          text-text-dark focus:outline-none focus:border-border-focus"
             />
@@ -166,15 +191,14 @@ export default function AuditLogViewer() {
             </thead>
             <tbody>
               {filtered.map((log, i) => (
-                <>
+                <Fragment key={log._id}>
                   <tr
-                    key={log._id}
                     className={`border-b border-border-light transition-colors hover:bg-row-hover
                                 ${i % 2 === 0 ? 'bg-panel' : 'bg-input/40'}`}
                   >
-                    <td className="px-4 py-3"><ActionBadge action={log.action} /></td>
+                    <td className="px-4 py-3"><ActionBadge action={log.actionType} /></td>
                     <td className="px-4 py-3 text-text-dark font-medium">
-                      {log.userId?.fullName ?? 'Unknown'}
+                      {log.user?.fullName ?? 'Unknown'}
                     </td>
                     <td className="px-4 py-3 text-text-medium font-mono text-xs">
                       {log.ipAddress ?? '—'}
@@ -197,7 +221,7 @@ export default function AuditLogViewer() {
 
                   {/* Expanded detail row */}
                   {expanded === log._id && (
-                    <tr key={`${log._id}-detail`} className="border-b border-border-light">
+                    <tr className="border-b border-border-light">
                       <td colSpan={5} className="px-4 py-3 bg-input border-l-4 border-accent-teal">
                         <pre className="text-xs text-text-dark whitespace-pre-wrap font-mono">
                           {JSON.stringify(log.details, null, 2)}
@@ -205,7 +229,7 @@ export default function AuditLogViewer() {
                       </td>
                     </tr>
                   )}
-                </>
+                </Fragment>
               ))}
             </tbody>
           </table>

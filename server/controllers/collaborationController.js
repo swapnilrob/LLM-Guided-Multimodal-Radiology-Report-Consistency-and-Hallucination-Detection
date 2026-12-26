@@ -8,6 +8,7 @@ const User = require('../models/User');
 const { logAction } = require('../utils/auditLogger');
 const { requireAnalysisAccess } = require('../utils/accessControl');
 const { notify } = require('../utils/notify');
+const { getImageUrl, IMAGE_FIELDS } = require('../utils/imageAccess');
 const { serializeAnalysis } = require('../utils/serializeAnalysis');
 
 const getShareToken = (req) => req.headers['x-share-token'] || (req.body || {}).shareToken || null;
@@ -156,11 +157,27 @@ const getSharesForAnalysis = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Analysis not found' });
     }
 
-    const shares = await Share.find({ analysis: req.params.analysisId, revoked: false })
+    // F40 — only links that still work
+    const shares = await Share.find({
+      analysis: req.params.analysisId,
+      revoked: false,
+      expiresAt: { $gt: new Date() },
+    })
       .populate('sharedWith', 'fullName email')
       .sort({ createdAt: -1 });
 
-    res.status(200).json({ success: true, shares });
+    const clientUrl = process.env.CLIENT_URL || 'http://localhost:3000';
+    res.status(200).json({
+      success: true,
+      shares: shares.map((s) => ({
+        _id: s._id,
+        sharedWith: s.sharedWith,
+        accessLevel: s.accessLevel,
+        expiresAt: s.expiresAt,
+        createdAt: s.createdAt,
+        shareLink: `${clientUrl}/shared/${s.token}`,
+      })),
+    });
   } catch (error) {
     next(error);
   }
@@ -185,6 +202,13 @@ const revokeShare = async (req, res, next) => {
     share.revoked = true;
     await share.save();
 
+    await logAction({
+      actionType: 'share_revoked',
+      user: req.user._id,
+      ipAddress: req.ip,
+      details: { analysisId: share.analysis, shareId: share._id },
+    });
+
     res.status(200).json({ success: true, message: 'Share link revoked' });
   } catch (error) {
     next(error);
@@ -200,10 +224,22 @@ const getSharedWithMe = async (req, res, next) => {
       expiresAt: { $gt: new Date() },
     })
       .populate('sharedBy', 'fullName email')
-      .populate('analysis', 'reliabilityScore status createdAt imageUrl')
-      .sort({ createdAt: -1 });
+      .populate('analysis', `reliabilityScore status createdAt ${IMAGE_FIELDS}`)
+      .sort({ createdAt: -1 })
+      .lean();
 
-    res.status(200).json({ success: true, shares });
+    const result = shares.map((share) => ({
+      ...share,
+      analysis: share.analysis && {
+        _id: share.analysis._id,
+        reliabilityScore: share.analysis.reliabilityScore,
+        status: share.analysis.status,
+        createdAt: share.analysis.createdAt,
+        imageUrl: getImageUrl(share.analysis),
+      },
+    }));
+
+    res.status(200).json({ success: true, shares: result });
   } catch (error) {
     next(error);
   }

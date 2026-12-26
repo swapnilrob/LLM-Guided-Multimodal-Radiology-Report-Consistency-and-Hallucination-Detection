@@ -11,9 +11,10 @@ const {
 const { protect } = require('../middleware/authMiddleware');
 const { analysisLimiter } = require('../middleware/rateLimiter');
 const upload = require('../middleware/uploadValidator');
+const { verifyImageContent } = require('../middleware/verifyImageContent');
 
 // F17 — 10 new analyses per hour per user (RATE_LIMIT_ANALYSIS_MAX)
-router.post('/', protect, analysisLimiter, upload.single('image'), createAnalysis);
+router.post('/', protect, analysisLimiter, upload.single('image'), verifyImageContent, createAnalysis);
 router.get('/', protect, getMyAnalyses);
 router.get('/:id', protect, getAnalysisById);
 router.patch('/:id/decision', protect, updateDecision); // H1 — Accept / Overrule / Mark as Valid

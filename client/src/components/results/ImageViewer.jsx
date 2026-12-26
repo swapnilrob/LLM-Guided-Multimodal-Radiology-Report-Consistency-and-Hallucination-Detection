@@ -8,7 +8,7 @@ export default function ImageViewer({ imageUrl, claims, selectedClaim, onClaimSe
 
   // Filter claims that have bounding box data
   const claimsWithBoxes = (claims || []).filter(
-    (c) => c.boundingBox && c.boundingBox.x !== undefined
+    (c) => ['x', 'y', 'width', 'height'].every((k) => typeof c.boundingBox?.[k] === 'number')
   );
 
   // Get the colour for a bounding box based on verdict

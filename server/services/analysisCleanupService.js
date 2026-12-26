@@ -45,7 +45,7 @@ const deleteAnalysisCompletely = async (analysis) => {
     );
   }
 
-  const imageDeleted = await deleteImage(deleted.cloudinaryPublicId);
+  const imageDeleted = await deleteImage(deleted.cloudinaryPublicId, deleted.imageDelivery || 'upload');
   return { imageDeleted, alreadyDeleted: false };
 };
 

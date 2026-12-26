@@ -10,6 +10,8 @@ function StatusBadge({ suspended }) {
     : <span className="px-2 py-0.5 text-xs font-semibold rounded uppercase bg-status-verified text-white">Active</span>;
 }
 
+const isSuspended = (user) => user.accountStatus === 'suspended';
+
 export default function UserManagement() {
   const [users, setUsers]       = useState([]);
   const [search, setSearch]     = useState('');
@@ -51,14 +53,18 @@ export default function UserManagement() {
     }
   };
 
-  const handleSuspend = async (userId) => {
-    if (!window.confirm('Suspend this user?')) return;
+  const handleSuspend = async (user) => {
+    const question = isSuspended(user)
+      ? 'Reactivate this user?'
+      : 'Suspend this user? They will be signed out everywhere.';
+    if (!window.confirm(question)) return;
     try {
-      await suspendUser(userId);
-      setUsers((prev) => prev.map((u) => u._id === userId ? { ...u, isSuspended: !u.isSuspended } : u));
-      showMsg('User suspension status updated.');
-    } catch {
-      showMsg('Failed to update suspension.');
+      const res = await suspendUser(user._id);
+      const { accountStatus } = res.data.data;
+      setUsers((prev) => prev.map((u) => u._id === user._id ? { ...u, accountStatus } : u));
+      showMsg(accountStatus === 'suspended' ? 'User suspended.' : 'User reactivated.');
+    } catch (err) {
+      showMsg(err.response?.data?.message || 'Failed to update suspension.');
     }
   };
 
@@ -169,7 +175,7 @@ export default function UserManagement() {
                   </td>
 
                   <td className="px-4 py-3">
-                    <StatusBadge suspended={u.isSuspended} />
+                    <StatusBadge suspended={isSuspended(u)} />
                   </td>
 
                   <td className="px-4 py-3 text-text-medium text-xs">
@@ -180,8 +186,8 @@ export default function UserManagement() {
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-2">
                       <button
-                        onClick={() => handleSuspend(u._id)}
-                        title={u.isSuspended ? 'Unsuspend user' : 'Suspend user'}
+                        onClick={() => handleSuspend(u)}
+                        title={isSuspended(u) ? 'Reactivate user' : 'Suspend user'}
                         className="p-1.5 text-text-medium hover:text-status-mismatch transition-colors"
                       >
                         <UserX className="w-4 h-4" />

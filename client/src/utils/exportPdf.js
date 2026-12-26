@@ -13,7 +13,19 @@ const DECISION_LABELS = {
   marked_valid: 'Original report marked as a valid clinical finding',
 };
 
-export function exportAnalysisPdf(analysis) {
+const ANNOTATION_LABELS = {
+  confirmed: 'Confirmed',
+  dismissed: 'Dismissed',
+  needs_review: 'Needs review',
+};
+
+/**
+ * @param {object} analysis
+ * @param {object} [options]
+ * @param {object} [options.user]         signed-in user, printed as "Exported by"
+ * @param {object[]} [options.annotations] clinician annotations (F41)
+ */
+export function buildAnalysisHtml(analysis, { user = null, annotations = [] } = {}) {
   const claims = analysis.claims || [];
   const violations = analysis.consistencyViolations || [];
   const reportText = analysis.originalReportText || analysis.reportText || analysis.report || '';
@@ -73,6 +85,15 @@ export function exportAnalysisPdf(analysis) {
               <em>Explanation:</em> ${esc(c.explanation)}
             </td>
           </tr>` : ''}
+          ${annotations
+            .filter((a) => String(a.claimId) === String(c._id))
+            .map((a) => `
+          <tr>
+            <td></td>
+            <td colspan="3" style="padding:4px 8px 12px;font-size:12px;color:#004D40;border-bottom:1px solid #E0E0E0;">
+              <strong>${esc(a.clinician?.fullName || 'Clinician')} — ${esc(ANNOTATION_LABELS[a.status] || a.status)}</strong>${a.note ? `: ${esc(a.note)}` : ''}
+            </td>
+          </tr>`).join('')}
         `;
       }).join('')
     : '<tr><td colspan="4" style="padding:16px;text-align:center;color:#9E9E9E;">No claims extracted.</td></tr>';
@@ -96,7 +117,7 @@ export function exportAnalysisPdf(analysis) {
     : '<p style="color:#9E9E9E;font-size:13px;">No consistency violations detected.</p>';
 
   // Full HTML document
-  const html = `
+  return `
     <!DOCTYPE html>
     <html>
     <head>
@@ -113,7 +134,15 @@ export function exportAnalysisPdf(analysis) {
     </head>
     <body>
       <h1>Radiology Report Analysis</h1>
-      <p style="font-size:13px;color:#616161;">Generated on ${date}</p>
+      <p style="font-size:13px;color:#616161;margin:0;">Analysis created: ${esc(date)}</p>
+      <p style="font-size:13px;color:#616161;margin:0;">Exported: ${esc(new Date().toLocaleString('en-US'))}</p>
+      <p style="font-size:13px;color:#616161;margin:0;">Analysis ID: ${esc(analysis._id || 'N/A')}</p>
+      ${user ? `<p style="font-size:13px;color:#616161;margin:0;">Exported by: ${esc(user.fullName)} (User ID: ${esc(user._id)})</p>` : ''}
+
+      ${analysis.imageUrl ? `
+        <h2>Chest X-ray</h2>
+        <img src="${esc(analysis.imageUrl)}" alt="Chest X-ray" style="display:block;max-width:100%;max-height:420px;" />
+      ` : ''}
 
       <h2>Reliability Score</h2>
       <div style="display:flex;align-items:center;gap:12px;">
@@ -173,6 +202,11 @@ export function exportAnalysisPdf(analysis) {
     </body>
     </html>
   `;
+
+}
+
+export function exportAnalysisPdf(analysis, options) {
+  const html = buildAnalysisHtml(analysis, options);
 
   // Open in a new window and trigger print
   const printWindow = window.open('', '_blank');

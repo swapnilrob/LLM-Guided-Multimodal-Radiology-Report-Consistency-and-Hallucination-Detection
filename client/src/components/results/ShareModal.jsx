@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { X, Copy, Check, Link, Loader2 } from 'lucide-react';
-import { shareAnalysis } from '../../api/collaborationApi';
+import { shareAnalysis, getSharesForAnalysis, revokeShare } from '../../api/collaborationApi';
 
 export default function ShareModal({ analysisId, onClose }) {
   const [email, setEmail] = useState('');
@@ -10,6 +10,41 @@ export default function ShareModal({ analysisId, onClose }) {
   const [error, setError] = useState('');
   const [shareLink, setShareLink] = useState('');
   const [copied, setCopied] = useState(false);
+
+  // F40 — links that still work, with a way to revoke them
+  const [shares, setShares] = useState([]);
+  const [sharesLoading, setSharesLoading] = useState(true);
+  const [sharesError, setSharesError] = useState('');
+  const [revokingId, setRevokingId] = useState(null);
+
+  const loadShares = useCallback(async () => {
+    try {
+      const data = await getSharesForAnalysis(analysisId);
+      setShares(data.shares || []);
+      setSharesError('');
+    } catch {
+      setSharesError('Could not load the active links.');
+    } finally {
+      setSharesLoading(false);
+    }
+  }, [analysisId]);
+
+  useEffect(() => { loadShares(); }, [loadShares]);
+
+  const handleRevoke = async (share) => {
+    if (!window.confirm('Revoke this link? Anyone using it will lose access.')) return;
+    setRevokingId(share._id);
+    setSharesError('');
+    try {
+      await revokeShare(share._id);
+      setShares((prev) => prev.filter((s) => s._id !== share._id));
+      if (share.shareLink === shareLink) setShareLink('');
+    } catch (err) {
+      setSharesError(err.response?.data?.message || 'Could not revoke the link.');
+    } finally {
+      setRevokingId(null);
+    }
+  };
 
   const handleShare = async (e) => {
     e.preventDefault();
@@ -25,6 +60,7 @@ export default function ShareModal({ analysisId, onClose }) {
         expiryDays,
       });
       setShareLink(result.share.shareLink);
+      loadShares();
     } catch (err) {
       setError(err.response?.data?.message || 'Failed to create share link');
     } finally {
@@ -52,7 +88,7 @@ export default function ShareModal({ analysisId, onClose }) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
-      <div className="bg-panel border border-border-light rounded w-full max-w-md mx-4 shadow-lg">
+      <div className="bg-panel border border-border-light rounded w-full max-w-md mx-4 max-h-[90vh] overflow-y-auto">
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-3 border-b border-border-light">
           <h3 className="text-sm font-bold text-text-dark">Share Analysis</h3>
@@ -163,6 +199,41 @@ export default function ShareModal({ analysisId, onClose }) {
             </button>
           )}
         </form>
+
+        {/* Active links */}
+        <div className="px-4 pb-4">
+          <p className="text-xs font-semibold text-text-medium uppercase tracking-wide pt-3 mb-2 border-t border-border-light">
+            Active Links
+          </p>
+          {sharesError && <p className="text-xs text-status-hallucinated mb-2">{sharesError}</p>}
+          {sharesLoading ? (
+            <p className="text-xs text-text-light">Loading links...</p>
+          ) : shares.length === 0 ? (
+            !sharesError && <p className="text-xs text-text-light">No active links.</p>
+          ) : (
+            <ul className="divide-y divide-border-light">
+              {shares.map((s) => (
+                <li key={s._id} className="flex items-center gap-2 py-2 text-xs">
+                  <div className="flex-1 min-w-0">
+                    <p className="text-text-dark truncate">{s.sharedWith?.email || 'Public link'}</p>
+                    <p className="text-text-light">
+                      {s.accessLevel === 'comment' ? 'View & comment' : 'View only'} · expires{' '}
+                      {new Date(s.expiresAt).toLocaleString()}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleRevoke(s)}
+                    disabled={revokingId === s._id}
+                    className="px-2 py-1 font-medium border border-status-hallucinated text-status-hallucinated rounded hover:bg-red-50 transition-colors disabled:opacity-50"
+                  >
+                    {revokingId === s._id ? 'Revoking...' : 'Revoke'}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       </div>
     </div>
   );

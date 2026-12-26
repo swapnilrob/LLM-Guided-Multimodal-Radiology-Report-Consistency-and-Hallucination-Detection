@@ -11,6 +11,7 @@ const User = require('../models/User');
 const { uploadImage } = require('../services/cloudinaryService');
 const { runBatch } = require('../services/batchService');
 const { getRetentionForUser } = require('../services/analysisCleanupService');
+const { imageFieldsFromUpload } = require('../utils/imageAccess');
 const { encrypt } = require('../utils/encryption');
 const { expiryDate } = require('../utils/retention');
 const { logAction } = require('../utils/auditLogger');
@@ -137,8 +138,7 @@ const createBatch = async (req, res, next) => {
         user: req.user._id,
         team,
         batch: batch._id,
-        imageUrl: upload.secure_url,
-        cloudinaryPublicId: upload.public_id || null,
+        ...imageFieldsFromUpload(upload),
         imageBytes: sizes[i],
         originalReportText: encrypt(reports[i]),
         status: 'processing',
