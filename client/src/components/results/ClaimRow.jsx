@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { ChevronDown, ChevronRight, MapPin, ThumbsUp, ThumbsDown, Loader2, Stethoscope, HelpCircle, Gauge } from 'lucide-react';
+import { ChevronDown, ChevronRight, MapPin, MapPinOff, ThumbsUp, ThumbsDown, Loader2, Stethoscope, HelpCircle, Gauge } from 'lucide-react';
 import StatusBadge from '../common/StatusBadge';
+import HelpTip from '../help/HelpTip';
 import { submitFeedback } from '../../api/collaborationApi';
 
 // F09 — below this self-agreement a verdict is shown as low-confidence
@@ -142,6 +143,15 @@ export default function ClaimRow({
       {/* Main row */}
       <div
         onClick={handleClick}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            handleClick();
+          }
+        }}
+        role="button"
+        tabIndex={0}
+        aria-expanded={expanded}
         className={`flex items-center gap-3 px-4 py-3 cursor-pointer transition-colors
                    border-b border-border-light
                    ${isSelected ? 'bg-row-selected' : 'hover:bg-row-hover'}
@@ -155,12 +165,18 @@ export default function ClaimRow({
 
         <p className="flex-1 text-sm text-text-dark min-w-0">
           {claim.claimText || claim.text || claim.claim || 'No claim text'}
+          {/* F04 — kept apart from the verdict */}
+          {claim.locationCheck?.status === 'incorrect' && (
+            <span className="inline-flex items-center gap-1 ml-2 px-1.5 text-xs font-semibold border border-status-mismatch text-status-mismatch rounded-sm whitespace-nowrap">
+              <MapPinOff className="w-3 h-3" />Location error
+            </span>
+          )}
         </p>
 
         {claim.riskScore !== undefined && claim.riskScore !== null && (
           <span
             title={confidenceText}
-            className={`inline-flex items-center gap-0.5 text-xs font-bold shrink-0 ${
+            className={`inline-flex items-center justify-end gap-0.5 text-xs font-bold shrink-0 w-12 ${
               claim.riskScore >= 70
                 ? 'text-status-hallucinated'
                 : claim.riskScore >= 40
@@ -173,7 +189,7 @@ export default function ClaimRow({
           </span>
         )}
 
-        <div className="shrink-0">
+        <div className="shrink-0 sm:w-[13.5rem] flex justify-end">
           <StatusBadge status={getStatus()} />
         </div>
       </div>
@@ -213,6 +229,18 @@ export default function ClaimRow({
             </div>
           )}
 
+          {/* F04 — location, reported separately from the finding */}
+          {claim.locationCheck && (
+            <div className={`mt-1 text-xs ${claim.locationCheck.status === 'incorrect' ? 'text-text-dark' : 'text-text-medium'}`}>
+              <span className="font-semibold">
+                Location: {{ correct: 'as described', incorrect: 'not as described', uncertain: 'cannot be confirmed' }[claim.locationCheck.status]}
+              </span>
+              <HelpTip term="location-error" />
+              {claim.locationCheck.status === 'incorrect' && claim.locationCheck.observedRegion && ` Seen in: ${claim.locationCheck.observedRegion}.`}
+              {claim.locationCheck.explanation && ` ${claim.locationCheck.explanation}`}
+            </div>
+          )}
+
           {typeof claim.boundingBox?.x === 'number' && (
             <div className="mt-2 text-xs text-text-light">
               Bounding box: x={claim.boundingBox.x}%, y={claim.boundingBox.y}%,
@@ -234,7 +262,7 @@ export default function ClaimRow({
                     const st = ANNOTATION_STATUS[a.status] || ANNOTATION_STATUS.needs_review;
                     return (
                       <div key={a._id} className="flex items-start gap-2 text-xs">
-                        <span className={`px-2 py-0.5 rounded-full font-semibold uppercase text-[10px] shrink-0 ${st.className}`}>
+                        <span className={`px-2 py-0.5 rounded-full font-semibold uppercase text-[0.625rem] shrink-0 ${st.className}`}>
                           {st.label}
                         </span>
                         <span className="text-text-dark">

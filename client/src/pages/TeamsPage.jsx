@@ -8,7 +8,7 @@ import { useAuth } from '../context/AuthContext';
 import Layout from '../components/layout/Layout';
 import SectionHeader from '../components/common/SectionHeader';
 import {
-  getMyTeams, createTeam, joinTeam, getTeamAnalyses, removeMember, leaveTeam,
+  getMyTeams, createTeam, joinTeam, getTeamAnalyses, getTeamWorkspace, updateMember, removeMember, leaveTeam,
 } from '../api/teamApi';
 
 export default function TeamsPage() {
@@ -32,6 +32,7 @@ export default function TeamsPage() {
   // Selected team state
   const [selectedTeam, setSelectedTeam] = useState(null);
   const [teamAnalyses, setTeamAnalyses] = useState([]);
+  const [workspace, setWorkspace] = useState(null); // F42 — shared storage and batch queue
   const [loadingAnalyses, setLoadingAnalyses] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
 
@@ -39,6 +40,8 @@ export default function TeamsPage() {
     try {
       const data = await getMyTeams();
       setTeams(data.teams || []);
+      // Keep the open team up to date after a change
+      setSelectedTeam((prev) => (prev ? data.teams.find((t) => t._id === prev._id) || null : prev));
     } catch (err) {
       setError('Failed to load teams');
     } finally {
@@ -92,6 +95,8 @@ export default function TeamsPage() {
     }
     setSelectedTeam(team);
     setLoadingAnalyses(true);
+    setWorkspace(null);
+    getTeamWorkspace(team._id).then(setWorkspace).catch(() => {});
     try {
       const data = await getTeamAnalyses(team._id);
       setTeamAnalyses(data.analyses || []);
@@ -117,12 +122,17 @@ export default function TeamsPage() {
     try {
       await removeMember(teamId, userId);
       await fetchTeams();
-      if (selectedTeam?._id === teamId) {
-        const updated = teams.find((t) => t._id === teamId);
-        if (updated) setSelectedTeam(updated);
-      }
     } catch (err) {
       setError(err.response?.data?.message || 'Failed to remove member');
+    }
+  };
+
+  const handlePermission = async (teamId, userId, permissionLevel) => {
+    try {
+      await updateMember(teamId, userId, permissionLevel);
+      await fetchTeams();
+    } catch (err) {
+      setError(err.response?.data?.message || 'Failed to change the permission');
     }
   };
 
@@ -259,10 +269,11 @@ export default function TeamsPage() {
               ) : (
                 <div className="divide-y divide-border-light">
                   {teams.map((team) => (
-                    <div
+                    <button
+                      type="button"
                       key={team._id}
                       onClick={() => handleSelectTeam(team)}
-                      className={`flex items-center gap-3 px-4 py-3 cursor-pointer transition-colors ${
+                      className={`w-full text-left flex items-center gap-3 px-4 py-3 cursor-pointer transition-colors ${
                         selectedTeam?._id === team._id
                           ? 'bg-row-selected border-l-[3px] border-l-accent-teal'
                           : 'hover:bg-row-hover'
@@ -280,7 +291,7 @@ export default function TeamsPage() {
                         </p>
                       </div>
                       <ChevronRight className="w-4 h-4 text-text-light shrink-0" />
-                    </div>
+                    </button>
                   ))}
                 </div>
               )}
@@ -334,6 +345,14 @@ export default function TeamsPage() {
                                 <p className="text-xs text-text-light">{memberUser?.email}</p>
                               </div>
                               <div className="flex items-center gap-2 shrink-0">
+                                {currentUserIsAdmin && !isCurrentUser && memberUser && memberUser._id !== selectedTeam.workspaceAdmin?._id && (
+                                  <button
+                                    onClick={() => handlePermission(selectedTeam._id, memberUser._id, isAdmin ? 'member' : 'admin')}
+                                    className="text-xs text-accent-teal hover:underline"
+                                  >
+                                    {isAdmin ? 'Make member' : 'Make admin'}
+                                  </button>
+                                )}
                                 {isAdmin && (
                                   <span className="flex items-center gap-1 text-xs text-accent-teal">
                                     <Crown className="w-3 h-3" /> Admin
@@ -368,6 +387,42 @@ export default function TeamsPage() {
                   </div>
                 </div>
 
+                {/* F42 — shared storage and batch queue */}
+                {workspace && (
+                  <div className="bg-panel border border-border-light rounded overflow-hidden">
+                    <SectionHeader title="SHARED STORAGE & BATCH QUEUE" />
+                    <div className="p-4 space-y-3">
+                      <div>
+                        <p className="text-sm text-text-dark">
+                          <span className="font-mono">{workspace.storage.usedMB}</span> of <span className="font-mono">{workspace.storage.limitMB}</span> MB used
+                        </p>
+                        <div className="h-1.5 bg-border-light rounded-full mt-1">
+                          <div className="h-1.5 bg-accent-teal rounded-full" style={{ width: `${Math.min(100, (workspace.storage.usedMB / workspace.storage.limitMB) * 100)}%` }} />
+                        </div>
+                      </div>
+                      {workspace.batches.length === 0 ? (
+                        <p className="text-xs text-text-medium">No batches yet. Choose this team when you start a batch.</p>
+                      ) : (
+                        <ul className="border border-border-light rounded divide-y divide-border-light">
+                          {workspace.batches.map((b) => (
+                            <li key={b._id}>
+                              <button onClick={() => navigate(`/batch/${b._id}`)} className="w-full flex items-center gap-3 px-3 py-2 text-left hover:bg-row-hover">
+                                <span className="flex-1 min-w-0">
+                                  <span className="block text-sm text-text-dark truncate">{b.name || 'Batch'}</span>
+                                  <span className="block text-xs text-text-medium">{b.owner || 'Unknown'} · {new Date(b.createdAt).toLocaleString()}</span>
+                                </span>
+                                <span className="text-xs font-mono text-text-medium">
+                                  {b.progress.complete}/{b.progress.total} done{b.progress.failed ? `, ${b.progress.failed} failed` : ''}
+                                </span>
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 {/* Team Analyses */}
                 <div className="bg-panel border border-border-light rounded overflow-hidden">
                   <SectionHeader title="TEAM ANALYSES" />
@@ -383,10 +438,11 @@ export default function TeamsPage() {
                   ) : (
                     <div className="divide-y divide-border-light">
                       {teamAnalyses.map((a) => (
-                        <div
+                        <button
+                          type="button"
                           key={a._id}
                           onClick={() => navigate(`/results/${a._id}`)}
-                          className="flex items-center gap-3 px-4 py-3 cursor-pointer hover:bg-row-hover transition-colors"
+                          className="w-full text-left flex items-center gap-3 px-4 py-3 cursor-pointer hover:bg-row-hover transition-colors"
                         >
                           <div className="w-10 h-10 rounded bg-input-bg border border-border-light overflow-hidden shrink-0">
                             {a.imageUrl ? (
@@ -422,7 +478,7 @@ export default function TeamsPage() {
                               {a.status}
                             </span>
                           </div>
-                        </div>
+                        </button>
                       ))}
                     </div>
                   )}

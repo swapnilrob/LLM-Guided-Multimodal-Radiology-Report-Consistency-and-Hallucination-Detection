@@ -132,3 +132,40 @@ def test_correction_keeps_original_when_draft_empty(fake_llm, api):
     })
     assert res.status_code == 200
     assert res.json() == {"corrected_report": "Findings: clear.", "changes_made": []}
+
+
+def test_location_check_is_separate_from_the_verdict(fake_llm, api):
+    fake_llm.queue({"locations": [
+        {"text": "Heart is enlarged.", "location_status": "not_applicable"},
+        {"text": "Right lower lobe opacity.", "location_status": "Incorrect", "observed_region": "left lower lobe",
+         "explanation": "It is on the left."},
+        "junk",
+    ]})
+    res = api.post("/hallucination/locations", json={
+        "image_url": IMAGE,
+        "claims": [
+            {"text": "Right lower lobe opacity.", "anatomical_region": "right lower lobe"},
+            {"text": "Heart is enlarged.", "anatomical_region": "heart"},
+            {"text": "Never answered.", "anatomical_region": "hilum"},
+        ],
+    })
+    assert res.status_code == 200
+    first, second, third = res.json()["results"]
+    assert first["status"] == "incorrect" and first["observed_region"] == "left lower lobe"
+    assert second["status"] is None and third["status"] is None
+
+
+def test_provider_key_header_is_used_for_that_request_only(fake_llm, api, monkeypatch):
+    from routers import llm_client
+
+    used = []
+
+    def fake_client_for_key(key):
+        used.append(key)
+        return llm_client.client
+
+    monkeypatch.setattr(llm_client, "_client_for_key", fake_client_for_key)
+    fake_llm.queue({"claims": []}, {"claims": []})
+    api.post("/claims/extract", json={"report_text": "x"}, headers={"X-Provider-Key": "sk-or-abc"})
+    api.post("/claims/extract", json={"report_text": "x"})
+    assert used == ["sk-or-abc"]

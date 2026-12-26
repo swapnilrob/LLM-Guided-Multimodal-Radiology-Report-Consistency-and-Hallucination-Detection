@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { ShieldCheck, AlertCircle, Loader2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { verifyTwoFactorLogin } from '../api/authApi';
+import { verifyTwoFactorLogin, verifyRecoveryCode, resendEmailCode } from '../api/authApi';
 
 export default function TwoFactorPage() {
   const navigate = useNavigate();
@@ -13,6 +13,14 @@ export default function TwoFactorPage() {
   const tempToken = location.state?.tempToken || '';
   const userEmail = location.state?.email || '';
   const from = location.state?.from || '/';
+  const byEmail = location.state?.method === 'email';
+
+  // F16 — recovery code instead of a 6-digit code
+  const [useRecovery, setUseRecovery] = useState(false);
+  const [recoveryCode, setRecoveryCode] = useState('');
+  const [notice, setNotice] = useState(
+    byEmail && location.state?.emailSent === false ? 'The email could not be sent. Try again, or use a recovery code.' : ''
+  );
 
   // ── State for the 6 digit inputs ──
   const [digits, setDigits] = useState(['', '', '', '', '', '']);
@@ -85,7 +93,7 @@ export default function TwoFactorPage() {
 
   // ── Submit the TOTP code ──
   const handleSubmit = async (code) => {
-    if (!code || code.length !== 6) {
+    if (!useRecovery && (!code || code.length !== 6)) {
       setError('Please enter all 6 digits.');
       return;
     }
@@ -94,7 +102,7 @@ export default function TwoFactorPage() {
     setLoading(true);
 
     try {
-      const data = await verifyTwoFactorLogin(tempToken, code);
+      const data = await (useRecovery ? verifyRecoveryCode(tempToken, recoveryCode) : verifyTwoFactorLogin(tempToken, code));
 
       // Success — save user and token, go to the page the user wanted
       login(data.user, data.accessToken);
@@ -118,6 +126,16 @@ export default function TwoFactorPage() {
     }
   };
 
+  const handleResend = async () => {
+    setError('');
+    try {
+      setNotice((await resendEmailCode(tempToken)).message);
+    } catch (err) {
+      setNotice('');
+      setError(err.response?.data?.message || 'The email could not be sent.');
+    }
+  };
+
   // ── Manual submit button click ──
   const handleButtonClick = () => {
     const code = digits.join('');
@@ -137,7 +155,11 @@ export default function TwoFactorPage() {
             Two-Factor Authentication
           </h1>
           <p className="text-text-medium text-sm mt-1 text-center">
-            Enter the 6-digit code from your authenticator app
+            {useRecovery
+              ? 'Enter one of your recovery codes'
+              : byEmail
+              ? 'Enter the 6-digit code we sent to your email'
+              : 'Enter the 6-digit code from your authenticator app'}
           </p>
           {userEmail && (
             <p className="text-text-light text-xs mt-1">{userEmail}</p>
@@ -152,13 +174,28 @@ export default function TwoFactorPage() {
           </div>
         )}
 
+        {notice && !error && <p role="status" className="mb-4 text-sm text-text-medium text-center">{notice}</p>}
+
+        {useRecovery && (
+          <input
+            aria-label="Recovery code"
+            value={recoveryCode}
+            onChange={(e) => setRecoveryCode(e.target.value.toUpperCase())}
+            onKeyDown={(e) => e.key === 'Enter' && recoveryCode.trim() && handleSubmit()}
+            placeholder="XXXX-XXXX"
+            autoFocus
+            className="w-full mb-6 py-3 text-center text-lg font-mono tracking-widest rounded bg-input-bg border border-border-light text-text-dark focus:border-border-focus focus:outline-none"
+          />
+        )}
+
         {/* ── 6-digit code input ── */}
-        <div className="flex justify-center gap-2 mb-6" onPaste={handlePaste}>
+        <div className={`${useRecovery ? 'hidden' : 'flex'} justify-center gap-2 mb-6`} onPaste={handlePaste}>
           {digits.map((digit, index) => (
             <input
               key={index}
               ref={(el) => (inputRefs.current[index] = el)}
               type="text"
+              aria-label={`Digit ${index + 1}`}
               inputMode="numeric"
               maxLength={1}
               value={digit}
@@ -178,7 +215,7 @@ export default function TwoFactorPage() {
         {/* ── Verify button ── */}
         <button
           onClick={handleButtonClick}
-          disabled={loading || digits.join('').length !== 6}
+          disabled={loading || (useRecovery ? !recoveryCode.trim() : digits.join('').length !== 6)}
           className="w-full bg-chrome-section text-white py-3 rounded font-semibold text-sm uppercase tracking-wider
                      hover:bg-chrome-section-alt transition-colors
                      disabled:opacity-50 disabled:cursor-not-allowed"
@@ -195,10 +232,17 @@ export default function TwoFactorPage() {
 
         {/* ── Help text ── */}
         <div className="mt-6 text-center space-y-2">
-          <p className="text-xs text-text-light">
-            Open your authenticator app (Google Authenticator, Authy, etc.)
-            and enter the code shown for this account.
-          </p>
+          <div className="flex justify-center gap-4">
+            {byEmail && !useRecovery && (
+              <button onClick={handleResend} className="text-xs text-accent-teal hover:underline">Send a new code</button>
+            )}
+            <button
+              onClick={() => { setUseRecovery(!useRecovery); setError(''); }}
+              className="text-xs text-accent-teal hover:underline"
+            >
+              {useRecovery ? 'Use a 6-digit code' : 'Use a recovery code'}
+            </button>
+          </div>
           <button
             onClick={() => navigate('/login', { state: { from } })}
             className="text-xs text-accent-teal hover:underline"

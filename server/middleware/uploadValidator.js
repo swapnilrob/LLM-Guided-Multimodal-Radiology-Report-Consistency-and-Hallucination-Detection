@@ -1,29 +1,23 @@
 const multer = require('multer');
 
-// Store files in memory temporarily (we'll push to Cloudinary in Phase 4)
+// Files stay in memory until they are sent to Cloudinary
 const storage = multer.memoryStorage();
 
-// Allowed image types for chest X-rays
-const ALLOWED_MIME_TYPES = ['image/jpeg', 'image/png', 'image/jpg'];
-const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 MB
+const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/jpg'];
+// Browsers do not agree on a type for .dcm files; verifyImageContent.js checks
+// the real content of every file afterwards.
+const DICOM_TYPES = ['application/dicom', 'image/dicom', 'application/octet-stream', ''];
+const MAX_FILE_SIZE = 40 * 1024 * 1024; // raw DICOM; PNG/JPEG are limited to 10 MB later
+
+const isDicomUpload = (file) =>
+  /\.(dcm|dicom)$/i.test(file.originalname || '') && DICOM_TYPES.includes(file.mimetype || '');
 
 const fileFilter = (req, file, cb) => {
-  if (ALLOWED_MIME_TYPES.includes(file.mimetype)) {
-    cb(null, true); // accept the file
+  if (IMAGE_TYPES.includes(file.mimetype) || isDicomUpload(file)) {
+    cb(null, true);
   } else {
-    cb(
-      new Error('Invalid file type. Only JPEG and PNG images are allowed.'),
-      false
-    ); // reject the file
+    cb(new Error('Invalid file type. Only JPEG, PNG and DICOM images are allowed.'), false);
   }
 };
 
-const upload = multer({
-  storage,
-  fileFilter,
-  limits: {
-    fileSize: MAX_FILE_SIZE,
-  },
-});
-
-module.exports = upload;
+module.exports = multer({ storage, fileFilter, limits: { fileSize: MAX_FILE_SIZE } });

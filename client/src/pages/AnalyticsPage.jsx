@@ -116,6 +116,42 @@ export default function AnalyticsPage() {
     return data;
   }, [completed]);
 
+  // ── F29: monthly trend and the most common hallucination types ──
+  const monthly = useMemo(() => {
+    const months = {};
+    completed.forEach((a) => {
+      const key = a.createdAt.slice(0, 7);
+      const m = (months[key] = months[key] || { key, analyses: 0, score: 0, hallucinations: 0 });
+      m.analyses += 1;
+      m.score += a.reliabilityScore || 0;
+      m.hallucinations += (a.claims || []).filter((c) => c.verdict === 'hallucinated').length;
+    });
+    return Object.values(months)
+      .sort((a, b) => a.key.localeCompare(b.key))
+      .slice(-12)
+      .map((m) => ({
+        name: new Date(`${m.key}-15`).toLocaleDateString('en-US', { month: 'short', year: '2-digit' }),
+        Analyses: m.analyses,
+        'Average score': Math.round(m.score / m.analyses),
+        Hallucinations: m.hallucinations,
+      }));
+  }, [completed]);
+
+  const topRegions = useMemo(() => {
+    const regions = {};
+    completed.forEach((a) =>
+      (a.claims || []).forEach((c) => {
+        if (c.verdict !== 'hallucinated') return;
+        const name = (c.anatomicalRegion || 'not stated').toLowerCase();
+        regions[name] = (regions[name] || 0) + 1;
+      })
+    );
+    return Object.entries(regions)
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 8);
+  }, [completed]);
+
   // ── Score distribution (bar chart data) ──
   const scoreDistribution = useMemo(() => {
     const buckets = [
@@ -331,6 +367,53 @@ export default function AnalyticsPage() {
                 <p className="text-sm text-text-light">No data yet.</p>
               </div>
             )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+          <div className="bg-panel rounded border border-border-light overflow-hidden">
+            <SectionHeader number="4" title="MONTHLY TREND" />
+            <div className="p-4">
+              {monthly.length > 0 ? (
+                <ResponsiveContainer width="100%" height={250}>
+                  <LineChart data={monthly}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#E0E0E0" />
+                    <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#757575' }} />
+                    <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#757575' }} />
+                    <Tooltip contentStyle={{ backgroundColor: '#263238', border: 'none', borderRadius: '4px', color: '#ECEFF1', fontSize: '12px' }} />
+                    <Legend wrapperStyle={{ fontSize: '12px' }} />
+                    <Line dataKey="Analyses" stroke="#616161" strokeWidth={2} />
+                    <Line dataKey="Average score" stroke="#00838F" strokeWidth={2} />
+                    <Line dataKey="Hallucinations" stroke="#D32F2F" strokeWidth={2} />
+                  </LineChart>
+                </ResponsiveContainer>
+              ) : (
+                <p className="h-[250px] flex items-center justify-center text-sm text-text-medium">No data yet.</p>
+              )}
+            </div>
+          </div>
+
+          <div className="bg-panel rounded border border-border-light overflow-hidden">
+            <SectionHeader number="5" title="MOST COMMON HALLUCINATIONS BY REGION" />
+            <div className="p-4">
+              {topRegions.length > 0 ? (
+                <ul className="space-y-3">
+                  {topRegions.map((r) => (
+                    <li key={r.name}>
+                      <div className="flex justify-between text-sm text-text-dark mb-1">
+                        <span className="first-letter:uppercase">{r.name}</span>
+                        <span className="font-mono">{r.count}</span>
+                      </div>
+                      <div className="h-2 bg-input-bg">
+                        <div className="h-2 bg-status-hallucinated" style={{ width: `${(r.count / topRegions[0].count) * 100}%` }} />
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="h-[250px] flex items-center justify-center text-sm text-text-medium">No hallucinations found so far.</p>
+              )}
+            </div>
           </div>
         </div>
       </div>

@@ -1,7 +1,8 @@
 import API from './axios';
 
-export const getNotifications = async () => {
-  const res = await API.get('/notifications');
+// params: { archived: true } for the ones older than 30 days
+export const getNotifications = async (params) => {
+  const res = await API.get('/notifications', { params });
   return res.data; // { notifications, unreadCount }
 };
 

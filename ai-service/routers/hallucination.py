@@ -227,6 +227,90 @@ def detect_hallucinations(request: HallucinationRequest):
         raise to_http_exception(error, "Hallucination detection") from error
 
 
+class LocationResult(BaseModel):
+    text: str
+    status: str | None = None  # correct, incorrect, uncertain; None = nothing to check
+    observed_region: str | None = None
+    explanation: str = ""
+
+
+class LocationResponse(BaseModel):
+    results: list[LocationResult]
+
+
+LOCATION_CHECK_PROMPT = """
+You are a radiology image analysis expert. You will be given a chest X-ray image
+and claims from a radiology report, each with the anatomical region it names.
+
+Check ONLY the location. Do not judge again whether the report is right overall.
+For EACH claim choose one location_status:
+- "correct": the described finding is visible, and it is in the named region
+- "incorrect": the described finding is visible, but in a DIFFERENT region or on the other side
+- "uncertain": you cannot tell where the finding is
+- "not_applicable": the claim says something is normal or absent, or the finding is not visible anywhere
+
+Remember that the patient's left side is on the right side of the image.
+
+Return ONLY a valid JSON object in this exact format, with no additional text:
+{
+  "locations": [
+    {
+      "text": "The exact claim text",
+      "location_status": "incorrect",
+      "observed_region": "left lower lobe",
+      "explanation": "The opacity is in the left lower lobe, not the right."
+    }
+  ]
+}
+"""
+
+_LOCATION_STATUSES = ("correct", "incorrect", "uncertain")
+
+
+@router.post("/locations", response_model=LocationResponse)
+def check_locations(request: HallucinationRequest):
+    """F04 — location errors, reported separately from the verdict on the finding."""
+    if not request.claims:
+        return LocationResponse(results=[])
+    try:
+        messages = _build_messages(request.image_url, request.claims)
+        messages[0] = {"role": "system", "content": LOCATION_CHECK_PROMPT}
+        parsed = chat_json(
+            messages=messages,
+            model=resolve_model(request.model),
+            temperature=resolve_temperature(request.temperature, 0.2),
+        )
+        raw = parsed.get("locations")
+        items = []
+        for index, item in enumerate(raw if isinstance(raw, list) else []):
+            if not isinstance(item, dict):
+                continue
+            text = item.get("text")
+            if not isinstance(text, str) or not text.strip():
+                text = request.claims[index].text if index < len(request.claims) else ""
+            items.append({**item, "text": text})
+
+        results = []
+        for claim, item in zip(request.claims, align_to_claims(request.claims, items)):
+            status = str((item or {}).get("location_status") or "").strip().lower()
+            if status not in _LOCATION_STATUSES:
+                results.append(LocationResult(text=claim.text))
+                continue
+            observed = item.get("observed_region")
+            explanation = item.get("explanation")
+            results.append(
+                LocationResult(
+                    text=claim.text,
+                    status=status,
+                    observed_region=observed.strip() if isinstance(observed, str) and observed.strip() else None,
+                    explanation=explanation.strip() if isinstance(explanation, str) else "",
+                )
+            )
+        return LocationResponse(results=results)
+    except Exception as error:  # noqa: BLE001
+        raise to_http_exception(error, "Location check") from error
+
+
 @router.post("/resample", response_model=ResampleResponse)
 async def resample_verdicts(request: ResampleRequest):
     """

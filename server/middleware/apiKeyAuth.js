@@ -59,6 +59,7 @@ const authenticateApiKey = async (req, res, next) => {
     // Attach to request
     req.user = user;
     req.apiKeyScopes = apiKey.scopes;
+    req.apiKeyId = apiKey._id;
 
     next();
   } catch (error) {

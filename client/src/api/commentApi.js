@@ -17,3 +17,9 @@ export const deleteComment = async (commentId) => {
   const res = await API.delete(`/comments/${commentId}`);
   return res.data;
 };
+
+// F43 — people who can be @mentioned on this analysis
+export const getParticipants = async (analysisId, shareToken) => {
+  const res = await API.get(`/comments/${analysisId}/participants`, shareHeaders(shareToken));
+  return res.data.participants;
+};

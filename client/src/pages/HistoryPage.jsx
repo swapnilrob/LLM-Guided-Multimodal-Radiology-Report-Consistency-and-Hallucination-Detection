@@ -35,6 +35,10 @@ export default function HistoryPage() {
   const [sortField, setSortField] = useState('createdAt');
   const [sortDirection, setSortDirection] = useState('desc');
   const [currentPage, setCurrentPage] = useState(1);
+  const [selected, setSelected] = useState([]); // F12 — up to two analyses to compare
+
+  const toggleSelected = (id) =>
+    setSelected((prev) => (prev.includes(id) ? prev.filter((s) => s !== id) : [...prev, id].slice(-2)));
 
   useEffect(() => {
     const fetchAnalyses = async () => {
@@ -150,6 +154,7 @@ export default function HistoryPage() {
     try {
       await deleteAnalysis(token, analysisId);
       setAnalyses((prev) => prev.filter((a) => a._id !== analysisId));
+      setSelected((prev) => prev.filter((s) => s !== analysisId));
     } catch (err) {
       console.error('Delete failed:', err);
       alert('Failed to delete analysis. Please try again.');
@@ -188,12 +193,26 @@ export default function HistoryPage() {
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
+            aria-label="Search analyses"
             placeholder="Search by report text or status..."
             className="w-full bg-panel border border-border-light rounded pl-10 pr-4 py-2.5 text-sm text-text-dark placeholder:text-text-light focus:border-border-focus focus:ring-1 focus:ring-border-focus focus:outline-none transition-colors"
           />
         </div>
 
-        <div className="bg-panel rounded border border-border-light overflow-hidden">
+        {analyses.length > 1 && (
+          <div className="flex items-center gap-3 text-xs text-text-medium">
+            <button
+              onClick={() => navigate(`/compare/${selected[0]}/${selected[1]}`)}
+              disabled={selected.length !== 2}
+              className="px-3 py-1.5 font-semibold uppercase tracking-wider border border-accent-teal text-accent-teal rounded hover:bg-row-selected disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              Compare
+            </button>
+            {selected.length === 2 ? '2 analyses selected' : `Tick two finished analyses to compare them (${selected.length}/2)`}
+          </div>
+        )}
+
+        <div className="bg-panel rounded border border-border-light overflow-x-auto">
           {loading && (
             <div className="flex items-center justify-center py-16">
               <Loader2 className="w-6 h-6 text-accent-teal animate-spin" />
@@ -229,6 +248,7 @@ export default function HistoryPage() {
               <table className="w-full">
                 <thead>
                   <tr className="border-b border-border-light bg-input-bg">
+                    <th className="w-8 pl-4"><span className="sr-only">Compare</span></th>
                     <th className="text-left px-4 py-2.5">
                       <button onClick={() => handleSort('createdAt')} className="flex items-center gap-1 text-xs font-semibold text-text-medium hover:text-text-dark transition-colors">
                         Date <SortIcon field="createdAt" />
@@ -260,6 +280,15 @@ export default function HistoryPage() {
                       onClick={() => { if (analysis.status === 'complete') navigate(`/results/${analysis._id}`); }}
                       className={`border-b border-border-light last:border-b-0 transition-colors ${analysis.status === 'complete' ? 'hover:bg-row-hover cursor-pointer' : ''}`}
                     >
+                      <td className="pl-4" onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          aria-label={`Compare the analysis of ${formatDate(analysis.createdAt)}`}
+                          disabled={analysis.status !== 'complete'}
+                          checked={selected.includes(analysis._id)}
+                          onChange={() => toggleSelected(analysis._id)}
+                        />
+                      </td>
                       <td className="px-4 py-3 text-sm text-text-dark whitespace-nowrap">{formatDate(analysis.createdAt)}</td>
                       <td className="px-4 py-3 text-sm text-text-medium max-w-xs"><p className="truncate">{getReportPreview(analysis)}</p></td>
                       <td className="px-4 py-3">
@@ -284,6 +313,7 @@ export default function HistoryPage() {
                               onClick={(e) => { e.stopPropagation(); navigate(`/results/${analysis._id}`); }}
                               className="p-1.5 text-text-medium hover:text-accent-teal transition-colors"
                               title="View results"
+                              aria-label="View results"
                             >
                               <Eye className="w-4 h-4" />
                             </button>
@@ -292,6 +322,7 @@ export default function HistoryPage() {
                             onClick={(e) => handleDelete(analysis._id, e)}
                             className="p-1.5 text-text-medium hover:text-status-hallucinated transition-colors"
                             title="Delete analysis"
+                            aria-label="Delete analysis"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -308,7 +339,7 @@ export default function HistoryPage() {
                     Showing {(currentPage - 1) * PAGE_SIZE + 1}–{Math.min(currentPage * PAGE_SIZE, sortedAnalyses.length)} of {sortedAnalyses.length}
                   </p>
                   <div className="flex items-center gap-1">
-                    <button onClick={() => setCurrentPage((p) => Math.max(1, p - 1))} disabled={currentPage === 1} className="p-1.5 rounded text-text-medium hover:text-text-dark hover:bg-row-hover transition-colors disabled:opacity-30 disabled:cursor-not-allowed">
+                    <button onClick={() => setCurrentPage((p) => Math.max(1, p - 1))} disabled={currentPage === 1} aria-label="Previous page" className="p-1.5 rounded text-text-medium hover:text-text-dark hover:bg-row-hover transition-colors disabled:opacity-30 disabled:cursor-not-allowed">
                       <ChevronLeft className="w-4 h-4" />
                     </button>
                     {Array.from({ length: totalPages }, (_, i) => i + 1).map((page) => (
@@ -316,7 +347,7 @@ export default function HistoryPage() {
                         {page}
                       </button>
                     ))}
-                    <button onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))} disabled={currentPage === totalPages} className="p-1.5 rounded text-text-medium hover:text-text-dark hover:bg-row-hover transition-colors disabled:opacity-30 disabled:cursor-not-allowed">
+                    <button onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))} disabled={currentPage === totalPages} aria-label="Next page" className="p-1.5 rounded text-text-medium hover:text-text-dark hover:bg-row-hover transition-colors disabled:opacity-30 disabled:cursor-not-allowed">
                       <ChevronRight className="w-4 h-4" />
                     </button>
                   </div>

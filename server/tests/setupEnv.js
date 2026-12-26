@@ -1,5 +1,9 @@
 // Test environment: fixed secrets, no real database, no network.
 process.env.NODE_ENV = 'test';
+['EMAIL_USER', 'EMAIL_PASS', 'SMTP_HOST', 'REQUIRE_2FA', 'AUDIT_MONGODB_URI', 'DEFAULT_MONTHLY_ANALYSES'].forEach((name) => {
+  process.env[name] = ''; // a value in .env must not change the tests
+});
+process.env.RATE_LIMIT_AUTH_MAX = '1000';
 process.env.JWT_SECRET = 'test-jwt-secret';
 process.env.JWT_REFRESH_SECRET = 'test-refresh-secret';
 process.env.ENCRYPTION_KEY = 'a'.repeat(64);

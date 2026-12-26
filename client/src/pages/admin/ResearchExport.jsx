@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Download, BarChart3, AlertTriangle } from 'lucide-react';
 import { getResearchExport } from '../../api/adminApi';
+import { downloadCsv, downloadJson } from '../../utils/download';
 
 export default function ResearchExport() {
   const [loading, setLoading] = useState(false);
@@ -23,26 +24,23 @@ export default function ResearchExport() {
       const data = res.data.data;
       setPreview(data);
 
+      const stamp = new Date().toISOString().slice(0, 10);
       if (format === 'csv') {
-        const header = 'Date,Total Analyses,Avg Reliability Score,Hallucinations Detected,Consistency Violations\n';
-        const rows = (data.byDate ?? []).map((d) =>
-          `${d.date},${d.totalAnalyses},${d.avgScore},${d.hallucinationsDetected},${d.consistencyViolations}`
-        ).join('\n');
-        const blob = new Blob([header + rows], { type: 'text/csv' });
-        const url  = URL.createObjectURL(blob);
-        const a    = document.createElement('a');
-        a.href     = url;
-        a.download = `research-analytics-${Date.now()}.csv`;
-        a.click();
-        URL.revokeObjectURL(url);
+        downloadCsv(`research-analytics-${stamp}.csv`, [
+          ['By date'],
+          ['Date', 'Total analyses', 'Average reliability score', 'Hallucinations', 'Consistency violations', 'Reports with a violation (%)'],
+          ...data.byDate.map((d) => [d.date, d.totalAnalyses, d.avgScore, d.hallucinationsDetected, d.consistencyViolations, d.violationRatePercent]),
+          [],
+          ['Hallucinations by type (anatomical region)'],
+          ['Region', 'Hallucinations'],
+          ...data.byRegion.map((r) => [r.region, r.hallucinations]),
+          [],
+          ['By report source'],
+          ['Source', 'Total analyses', 'Average reliability score', 'Reports with a violation (%)'],
+          ...data.bySource.map((r) => [r.source, r.totalAnalyses, r.avgScore, r.violationRatePercent]),
+        ]);
       } else {
-        const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-        const url  = URL.createObjectURL(blob);
-        const a    = document.createElement('a');
-        a.href     = url;
-        a.download = `research-analytics-${Date.now()}.json`;
-        a.click();
-        URL.revokeObjectURL(url);
+        downloadJson(`research-analytics-${stamp}.json`, data);
       }
 
       showMsg(`Exported successfully as ${format.toUpperCase()}.`);
@@ -97,7 +95,7 @@ export default function ResearchExport() {
         <div className="bg-input border border-border-light p-4 text-xs text-text-medium">
           <strong className="text-text-dark">Privacy note:</strong> All exported data is fully anonymised.
           No personally identifiable information (names, emails, IDs) is included in the export.
-          Data is aggregated at the date level only.
+          Only counts and averages are exported: by date, anatomical region and report source.
         </div>
 
         <div className="flex justify-end">

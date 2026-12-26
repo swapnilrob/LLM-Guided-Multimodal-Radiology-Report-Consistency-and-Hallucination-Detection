@@ -48,6 +48,26 @@ const batchLimiter = rateLimit({
   legacyHeaders: false,
 });
 
+// F45 — institutional API: 60 requests per minute per API key
+const apiKeyLimiter = rateLimit({
+  windowMs: readLimit('RATE_LIMIT_API_KEY_WINDOW_MS', 60 * 1000),
+  max: readLimit('RATE_LIMIT_API_KEY_MAX', 60),
+  keyGenerator: (req) => `key:${req.apiKeyId}`,
+  message: { success: false, message: 'Rate limit of this API key reached. Please slow down.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+// F38 — bug reports and replies: 20 per hour per user
+const reportLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: readLimit('RATE_LIMIT_REPORT_MAX', 20),
+  keyGenerator: userOrIpKey,
+  message: { success: false, message: 'You have sent many reports. Please try again later.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
 // General limiter for the rest of the API
 const generalLimiter = rateLimit({
   windowMs: readLimit('RATE_LIMIT_GENERAL_WINDOW_MS', 15 * 60 * 1000),
@@ -60,4 +80,11 @@ const generalLimiter = rateLimit({
   legacyHeaders: false,
 });
 
-module.exports = { authLimiter, analysisLimiter, batchLimiter, generalLimiter };
+module.exports = {
+  authLimiter,
+  analysisLimiter,
+  batchLimiter,
+  apiKeyLimiter,
+  reportLimiter,
+  generalLimiter,
+};

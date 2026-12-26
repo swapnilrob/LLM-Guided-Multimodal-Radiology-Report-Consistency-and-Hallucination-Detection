@@ -14,6 +14,7 @@ import { useAuth } from '../context/AuthContext';
 import { getAnalyses, deleteAnalysis } from '../api/analysisApi';
 import Layout from '../components/layout/Layout';
 import StatusBadge from '../components/common/StatusBadge';
+import HelpTip from '../components/help/HelpTip';
 
 export default function DashboardPage() {
   const { user, token, logout } = useAuth();
@@ -148,7 +149,7 @@ export default function DashboardPage() {
 
           <div className="bg-panel p-4 rounded border border-border-light border-t-[3px] border-t-accent-teal">
             <div className="flex items-center justify-between mb-2">
-              <span className="text-sm text-text-medium font-medium">Average Score</span>
+              <span className="text-sm text-text-medium font-medium">Average Score<HelpTip term="reliability-score" /></span>
               <Activity className="w-4 h-4 text-accent-teal" />
             </div>
             <p className="text-2xl font-bold text-text-dark">{averageScore}<span className="text-sm font-normal text-text-light"> / 100</span></p>
@@ -157,7 +158,7 @@ export default function DashboardPage() {
 
           <div className="bg-panel p-4 rounded border border-border-light border-t-[3px] border-t-status-hallucinated">
             <div className="flex items-center justify-between mb-2">
-              <span className="text-sm text-text-medium font-medium">Hallucinations</span>
+              <span className="text-sm text-text-medium font-medium">Hallucinations<HelpTip term="hallucination" /></span>
               <AlertTriangle className="w-4 h-4 text-status-hallucinated" />
             </div>
             <p className="text-2xl font-bold text-text-dark">{totalHallucinations}</p>
@@ -213,6 +214,7 @@ export default function DashboardPage() {
           )}
 
           {!loading && analyses.length > 0 && (
+            <div className="overflow-x-auto">
             <table className="w-full">
               <thead>
                 <tr className="border-b border-border-light">
@@ -262,6 +264,7 @@ export default function DashboardPage() {
                             onClick={() => navigate(`/results/${analysis._id}`)}
                             className="p-1.5 text-text-medium hover:text-accent-teal transition-colors"
                             title="View results"
+                            aria-label="View results"
                           >
                             <Eye className="w-4 h-4" />
                           </button>
@@ -270,6 +273,7 @@ export default function DashboardPage() {
                           onClick={(e) => handleDelete(analysis._id, e)}
                           className="p-1.5 text-text-medium hover:text-status-hallucinated transition-colors"
                           title="Delete analysis"
+                          aria-label="Delete analysis"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -279,6 +283,7 @@ export default function DashboardPage() {
                 ))}
               </tbody>
             </table>
+            </div>
           )}
         </div>
       </div>

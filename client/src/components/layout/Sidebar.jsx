@@ -27,12 +27,14 @@ export default function Sidebar({ onNavigate }) {
   };
 
   return (
-    <aside className="bg-chrome-dark w-12 flex flex-col items-center py-4 gap-4 h-full">
+    <nav aria-label="Main" className="bg-chrome-dark w-12 flex flex-col items-center py-4 gap-4 h-full">
       {sidebarItems.map((item) => (
         <button
           key={item.path}
           onClick={() => handleClick(item.path)}
           title={item.title}
+          aria-label={item.title}
+          aria-current={isActive(item.path) ? 'page' : undefined}
           className={`p-2 rounded transition-colors
                      ${isActive(item.path)
                        ? 'text-white border-l-2 border-white'
@@ -42,6 +44,6 @@ export default function Sidebar({ onNavigate }) {
           <item.icon className="w-5 h-5" />
         </button>
       ))}
-    </aside>
+    </nav>
   );
 }

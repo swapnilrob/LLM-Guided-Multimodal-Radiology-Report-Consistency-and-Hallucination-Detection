@@ -19,6 +19,10 @@ const { canAccessAnalysis } = require('./utils/accessControl');
 
 const app = express();
 
+// Behind a proxy (e.g. nginx, Render) set TRUST_PROXY=1, so that the real address
+// of the user is seen and not the one of the proxy
+if (Number(process.env.TRUST_PROXY) > 0) app.set('trust proxy', Number(process.env.TRUST_PROXY));
+
 // --- Global Middleware (order matters) ---
 app.use(helmet());
 app.use(
@@ -65,6 +69,9 @@ app.use('/api/comments', commentRoutes);
 
 const notificationRoutes = require('./routes/notificationRoutes');
 app.use('/api/notifications', notificationRoutes);
+
+const bugReportRoutes = require('./routes/bugReportRoutes');
+app.use('/api/bug-reports', bugReportRoutes);
 
 const announcementRoutes = require('./routes/announcementRoutes');
 app.use('/api/announcements', announcementRoutes);
@@ -182,12 +189,15 @@ if (require.main === module) {
   // Runs shortly after start-up and then every RETENTION_SWEEP_MINUTES (default 60).
   const { purgeExpiredAnalyses } = require('./services/analysisCleanupService');
   const sweepMinutes = Number(process.env.RETENTION_SWEEP_MINUTES) || 60;
-  const sweep = () =>
-    purgeExpiredAnalyses()
+  const { archiveOldNotifications } = require('./controllers/notificationController');
+  const sweep = () => {
+    archiveOldNotifications().catch((err) => console.error('[Notifications] Archive failed:', err.message));
+    return purgeExpiredAnalyses()
       .then((count) => {
         if (count > 0) console.log(`[Retention] Deleted ${count} expired analyses`);
       })
       .catch((err) => console.error('[Retention] Sweep failed:', err.message));
+  };
   setTimeout(sweep, 30 * 1000).unref();
   setInterval(sweep, sweepMinutes * 60 * 1000).unref();
 }

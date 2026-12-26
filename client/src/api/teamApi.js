@@ -34,3 +34,8 @@ export const leaveTeam = async (teamId) => {
   const res = await API.patch(`/teams/${teamId}/leave`);
   return res.data;
 };
+
+// F42 — shared storage and batch queue
+export const getTeamWorkspace = async (teamId) => (await API.get(`/teams/${teamId}/workspace`)).data;
+export const updateMember = async (teamId, userId, permissionLevel) =>
+  (await API.patch(`/teams/${teamId}/members/${userId}`, { permissionLevel })).data;

@@ -134,6 +134,35 @@ const options = {
     },
     paths: {
       '/api/v1/analyses': {
+        post: {
+          tags: ['Analyses'],
+          summary: 'Submit an analysis',
+          description:
+            'Needs the write:analyses scope. The analysis runs in the background: poll GET /analyses/{id} until status is "complete" or "failed".',
+          security: [{ ApiKeyAuth: [] }],
+          requestBody: {
+            required: true,
+            content: {
+              'multipart/form-data': {
+                schema: {
+                  type: 'object',
+                  required: ['image', 'reportText'],
+                  properties: {
+                    image: { type: 'string', format: 'binary', description: 'PNG, JPEG (10 MB) or DICOM (40 MB)' },
+                    reportText: { type: 'string' },
+                    reportSource: { type: 'string', enum: ['ai', 'human'] },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            201: { description: 'Accepted; the body contains analysis.id' },
+            400: { description: 'Missing report or invalid image' },
+            403: { description: 'The key has no write:analyses scope' },
+            429: { description: 'Rate limit or monthly limit reached' },
+          },
+        },
         get: {
           tags: ['Institutional API'],
           summary: 'List analyses',
@@ -274,6 +303,7 @@ const options = {
                   required: ['name'],
                   properties: {
                     name: { type: 'string', example: 'Production Key' },
+                    institution: { type: 'string', example: 'City Hospital' },
                     scopes: {
                       type: 'array',
                       items: {

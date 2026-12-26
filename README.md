@@ -60,6 +60,8 @@ Risk score meaning: 0 = fully supported by the image, 50 = cannot confirm or den
 
 **Confidence (F09).** Claims that come back `uncertain` or with a risk score of 30–70 are re-checked k = 5 times at temperature 0.7 (`POST /hallucination/resample`). The share of samples that agree with the verdict is stored as `confidence`, with a 95% Wilson interval in `confidenceInterval`. Admins can sample every claim or switch this off.
 
+**Location check (F04).** Claims that name a region get one more AI call (`POST /hallucination/locations`): is the finding where the report says it is? The result is stored in `locationCheck`, shown as "Location error", and changes neither the verdict nor the reliability score. It can be switched off in Admin → Model Config.
+
 **Attribution.** Each hallucinated claim is tagged `flaggedBy: 'stage2'`, each violation `flaggedBy: 'stage4'`, and every analysis stores `detectionSource` (stage2 / stage4 / both / none) and `pipelineMeta` (model and settings used).
 
 ### Reliability Score
@@ -136,13 +138,15 @@ Mean reliability score: 94.3 for clean reports and 79.2 for corrupted reports. 3
 | Feature | Implementation |
 |---|---|
 | **Authentication** | JWT access + refresh token pair; refresh token in an httpOnly cookie |
-| **Two-Factor Auth** | TOTP via Speakeasy with QR code enrollment |
+| **Two-Factor Auth** | Authenticator app (TOTP) or codes by email, with ten one-time recovery codes. `REQUIRE_2FA=true` makes it mandatory for clinicians and admins |
+| **Token rotation** | Each refresh token works once; using an old one ends the session and alerts the admins |
 | **Data Encryption** | Report text encrypted at rest with AES-256-CBC (random IV per record) |
 | **Rate Limiting** | express-rate-limit: 5 / min on login, register and 2FA; 10 new analyses / hour and 3 batches / hour per user; 300 requests / 15 min per IP on `/api` (all configurable in `.env`) |
 | **Data Retention** | Users choose auto-deletion after 7, 30 or 90 days; admins can set a system-wide limit. Deleting an analysis also removes its image, comments, feedback, annotations, shares and notifications |
-| **Upload Validation** | Multer with type and size checks (JPEG/PNG, 10 MB max) plus a file-signature (magic byte) check |
+| **Upload Validation** | Type, size and file-signature (magic byte) checks. JPEG/PNG up to 10 MB; DICOM up to 40 MB is converted to PNG and its patient data dropped |
 | **Private Images** | Optional (`CLOUDINARY_SIGNED_URLS=true`): new X-rays have no public URL and are served through signed links that expire |
-| **Audit Logging** | Auth, 2FA, session, analysis and admin actions logged with user ID, IP and timestamp |
+| **Alerts** | Sign-ins from a new device or country (user), and repeated failed sign-ins or mass deletions (admins) |
+| **Audit Logging** | Append-only; optionally in its own database (`AUDIT_MONGODB_URI`). Auth, 2FA, session, analysis and admin actions logged with user ID, IP and timestamp |
 | **RBAC** | Three roles: `general_user`, `clinician`, `admin`, enforced in middleware |
 
 ---
@@ -164,7 +168,7 @@ Mean reliability score: 94.3 for clean reports and 79.2 for corrupted reports. 3
 │   │   │   ├── LoginPage.jsx, RegisterPage.jsx, TwoFactorPage.jsx
 │   │   │   ├── DashboardPage.jsx
 │   │   │   ├── UploadPage.jsx      # Drag-and-drop X-ray + report text submission
-│   │   │   ├── ProcessingPage.jsx  # Pipeline progress (polls status every 3 s)
+│   │   │   ├── ProcessingPage.jsx  # Pipeline progress (live over Socket.io)
 │   │   │   ├── ResultsPage.jsx     # Claim verdicts, image viewer, report comparison
 │   │   │   ├── HistoryPage.jsx     # Past analyses
 │   │   │   ├── AnalyticsPage.jsx   # Usage charts (Recharts)
@@ -258,7 +262,9 @@ AI_MODEL=google/gemma-4-31b-it:free
 # Encryption (generate: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")
 ENCRYPTION_KEY=<64-char-hex-string>
 
-# Email: reserved for email notifications, not used by the code yet
+# Email (optional): sign-in codes, password resets, notifications
+EMAIL_USER=
+EMAIL_PASS=
 
 # Frontend
 REACT_APP_API_URL=http://localhost:5000
@@ -299,6 +305,12 @@ cd ai-service && pip install -r requirements-dev.txt && python -m pytest -q
 ```
 
 The same checks run on GitHub Actions for every push and pull request (`.github/workflows/ci.yml`).
+
+The tests in `server/tests/integration.test.js` use a real MongoDB. They run when `TEST_MONGODB_URI` is set, and **empty that database**, so never point it at a real one:
+
+```bash
+cd server && TEST_MONGODB_URI=mongodb://127.0.0.1:27017/test-db npm test
+```
 
 ### Docker
 
@@ -408,6 +420,9 @@ Stage 5 (reliability scoring) has no endpoint; it is computed in the backend.
 - Admin panel (users, model config, quotas, metrics, audit logs, announcements, feedback, research export)
 - PDF export of analysis results
 - Batch analysis (F11), calibrated per-claim confidence (F09), diff-style report comparison with per-change accept/reject (F27), auto-deletion and retention (F19)
+- Collaboration: report sharing, clinician annotations, team workspaces with shared storage and batch queue, comments on claims, violations and image areas with @mentions, AI verdict feedback, institutional REST API with Swagger
+- Onboarding walkthrough, glossary and help tips, bug reports with an admin inbox, comparison of analyses, JSON export with audit trail
+- Email notifications with per-user settings, monthly analysis limits, text size and high-contrast settings
 - Automated tests (Jest, React Testing Library, pytest), Docker Compose and GitHub Actions CI
 - Pre-Thesis 2 evaluation on 200 IU-Xray samples (see [Evaluation](#evaluation))
 
@@ -415,8 +430,13 @@ Stage 5 (reliability scoring) has no endpoint; it is computed in the backend.
 - Re-running the evaluation with the balanced test set, pairwise consistency checking and correction-quality scoring (the code is in place; see `evaluation/README.md`)
 - A dedicated NLI model for contradiction detection (fallback if pairwise checking is not enough)
 - Larger, balanced evaluation (MIMIC-CXR)
-- Collaboration features : report sharing, clinician annotations, team workspaces, live comments, AI verdict feedback, institutional REST API with Swagger
 - Deployment to cloud infrastructure
+
+---
+
+## Credits
+
+Sign-in locations use GeoLite2 data created by MaxMind, available from [maxmind.com](https://www.maxmind.com), through the `geoip-country` package.
 
 ---
 

@@ -1,12 +1,13 @@
 const crypto = require('crypto');
 const ApiKey = require('../models/ApiKey');
+const { logAction } = require('../utils/auditLogger');
 
 // POST /api/api-keys — generate a new API key
 const generateApiKey = async (req, res, next) => {
   try {
-    const { name, scopes, expiryDays } = req.body;
+    const { name, institution, scopes, expiryDays } = req.body || {};
 
-    if (!name || name.trim().length === 0) {
+    if (typeof name !== 'string' || name.trim().length === 0) {
       return res.status(400).json({
         success: false,
         message: 'API key name is required.',
@@ -21,7 +22,7 @@ const generateApiKey = async (req, res, next) => {
 
     // Validate scopes
     const validScopes = ['read:analyses', 'write:analyses', 'read:teams'];
-    const finalScopes = (scopes || ['read:analyses']).filter((s) =>
+    const finalScopes = (Array.isArray(scopes) ? scopes : ['read:analyses']).filter((s) =>
       validScopes.includes(s)
     );
 
@@ -40,8 +41,16 @@ const generateApiKey = async (req, res, next) => {
       keyHash,
       keyPrefix,
       name: name.trim(),
+      institution: typeof institution === 'string' && institution.trim() ? institution.trim().slice(0, 120) : null,
       scopes: finalScopes,
       expiresAt,
+    });
+
+    await logAction({
+      actionType: 'api_key_created',
+      user: req.user._id,
+      ipAddress: req.ip,
+      details: { keyId: apiKey._id, prefix: keyPrefix, institution: apiKey.institution, scopes: finalScopes },
     });
 
     // Return the raw key ONLY on creation — it cannot be retrieved again
@@ -93,6 +102,12 @@ const revokeApiKey = async (req, res, next) => {
 
     apiKey.revoked = true;
     await apiKey.save();
+    await logAction({
+      actionType: 'api_key_revoked',
+      user: req.user._id,
+      ipAddress: req.ip,
+      details: { keyId: apiKey._id, prefix: apiKey.keyPrefix },
+    });
 
     res.status(200).json({ success: true, message: 'API key revoked.' });
   } catch (error) {

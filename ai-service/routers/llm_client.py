@@ -16,6 +16,8 @@ It now also holds the helpers every router needs:
 import json
 import os
 import re
+from contextvars import ContextVar
+from functools import lru_cache
 
 from dotenv import load_dotenv
 from fastapi import HTTPException
@@ -27,6 +29,19 @@ client = OpenAI(
     base_url=os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
     api_key=os.getenv("OPENROUTER_API_KEY") or "missing-api-key",
 )
+
+# F34 — OpenRouter key set in the admin panel. The backend sends it with each
+# request in the X-Provider-Key header (see ProviderKeyMiddleware in main.py).
+provider_key: ContextVar[str | None] = ContextVar("provider_key", default=None)
+
+
+@lru_cache(maxsize=4)
+def _client_for_key(key):
+    return OpenAI(
+        base_url=os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
+        api_key=key,
+    )
+
 
 MODEL = os.getenv("AI_MODEL", "google/gemma-4-31b-it:free")
 
@@ -63,7 +78,8 @@ class LLMResponseError(Exception):
 
 
 def get_client():
-    return client
+    key = provider_key.get()
+    return _client_for_key(key) if key else client
 
 
 def get_model():
@@ -160,7 +176,7 @@ def chat_json(messages, model, temperature, json_retries=1):
     """
     last_error = None
     for _ in range(json_retries + 1):
-        response = client.chat.completions.create(
+        response = get_client().chat.completions.create(
             model=model,
             messages=messages,
             temperature=temperature,

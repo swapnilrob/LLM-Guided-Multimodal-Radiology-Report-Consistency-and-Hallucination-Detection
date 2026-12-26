@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 load_dotenv()
 
 from routers import claims, consistency, correction, hallucination  # noqa: E402
-from routers.llm_client import get_model  # noqa: E402
+from routers.llm_client import get_model, provider_key  # noqa: E402
 
 app = FastAPI(
     title="Radiology Hallucination Detection AI Service",
@@ -30,6 +30,27 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+class ProviderKeyMiddleware:
+    """F34 — uses the key from the X-Provider-Key header for this one request."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        key = dict(scope["headers"]).get(b"x-provider-key", b"").decode("latin-1").strip()
+        token = provider_key.set(key or None)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            provider_key.reset(token)
+
+
+app.add_middleware(ProviderKeyMiddleware)
 
 app.include_router(claims.router)
 app.include_router(hallucination.router)

@@ -165,7 +165,7 @@ export default function AnnouncementBroadcaster() {
                 className="w-full px-3 py-2 text-sm border border-border-light bg-input
                            text-text-dark focus:outline-none focus:border-border-focus"
               />
-              <p className="text-[11px] text-text-light mt-1">Empty = now</p>
+              <p className="text-[0.6875rem] text-text-light mt-1">Empty = now</p>
             </div>
 
             {/* Expiry date */}
@@ -180,7 +180,7 @@ export default function AnnouncementBroadcaster() {
                 className="w-full px-3 py-2 text-sm border border-border-light bg-input
                            text-text-dark focus:outline-none focus:border-border-focus"
               />
-              <p className="text-[11px] text-text-light mt-1">Empty = 7 days after display</p>
+              <p className="text-[0.6875rem] text-text-light mt-1">Empty = 7 days after display</p>
             </div>
           </div>
 

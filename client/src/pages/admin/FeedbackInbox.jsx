@@ -1,6 +1,6 @@
-import { useState, useEffect } from 'react';
+import { Fragment, useState, useEffect } from 'react';
 import { ThumbsUp, ThumbsDown, RefreshCw, AlertTriangle, ChevronDown, ChevronUp } from 'lucide-react';
-import { getFeedback } from '../../api/adminApi';
+import { getFeedback, getFeedbackStats } from '../../api/adminApi';
 
 function VerdictBadge({ verdict }) {
   return verdict === 'thumbs_up'
@@ -8,7 +8,29 @@ function VerdictBadge({ verdict }) {
     : <span className="flex items-center gap-1 px-2 py-0.5 text-xs font-semibold rounded uppercase bg-red-100 text-red-700"><ThumbsDown className="w-3 h-3" /> Disputed</span>;
 }
 
+// Agreement per group, as a small table
+function RateTable({ title, rows, names = {} }) {
+  if (!rows?.length) return null;
+  return (
+    <div className="bg-panel border border-border-light">
+      <h3 className="px-4 py-2 text-xs font-semibold text-text-medium uppercase tracking-wide border-b border-border-light">{title}</h3>
+      <table className="w-full text-sm">
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.name} className="border-b border-border-light last:border-b-0">
+              <td className="px-4 py-1.5 text-text-dark first-letter:uppercase">{names[r.name] || r.name}</td>
+              <td className="px-4 py-1.5 text-right text-xs text-text-medium">{r.disputed} of {r.total} disputed</td>
+              <td className="px-4 py-1.5 text-right font-mono text-text-dark w-16">{r.agreementPercent}%</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export default function FeedbackInbox() {
+  const [stats, setStats] = useState(null);
   const [feedback, setFeedback] = useState([]);
   const [loading, setLoading]   = useState(true);
   const [error, setError]       = useState('');
@@ -28,7 +50,10 @@ export default function FeedbackInbox() {
     }
   };
 
-  useEffect(() => { fetchFeedback(); }, []);
+  useEffect(() => {
+    fetchFeedback();
+    getFeedbackStats().then((res) => setStats(res.data.data)).catch(() => {});
+  }, []);
 
   const filtered = feedback.filter((f) => filter === 'all' || f.verdict === filter);
 
@@ -38,7 +63,7 @@ export default function FeedbackInbox() {
   return (
     <div className="space-y-3">
       <div className="bg-chrome-section px-4 py-2 flex items-center justify-between">
-        <span className="text-white text-xs font-semibold uppercase tracking-wide">F38 — AI Verdict Feedback Inbox</span>
+        <span className="text-white text-xs font-semibold uppercase tracking-wide">F44 — AI Verdict Feedback</span>
         <button onClick={fetchFeedback} className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide bg-white text-chrome-section px-3 py-1 hover:bg-row-hover transition-colors">
           <RefreshCw className="w-3 h-3" /> Refresh
         </button>
@@ -59,6 +84,15 @@ export default function FeedbackInbox() {
           <div className="text-2xl font-bold text-red-600">{thumbsDown}</div>
         </div>
       </div>
+
+      {/* Where the model is weak: how often users agree with it */}
+      {stats?.overall.total > 0 && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 items-start">
+          <RateTable title="Agreement by AI verdict" rows={stats.byVerdict} names={{ supported: 'Verified' }} />
+          <RateTable title="Most disputed regions" rows={stats.mostDisputedRegions} />
+          <RateTable title="Agreement by month" rows={stats.byMonth} />
+        </div>
+      )}
 
       {/* Filter */}
       <div className="bg-panel border border-border-light p-3 flex gap-3">
@@ -95,8 +129,8 @@ export default function FeedbackInbox() {
             </thead>
             <tbody>
               {filtered.map((f, i) => (
-                <>
-                  <tr key={f._id} className={`border-b border-border-light hover:bg-row-hover ${i % 2 === 0 ? 'bg-panel' : 'bg-input/40'}`}>
+                <Fragment key={f._id}>
+                  <tr className={`border-b border-border-light hover:bg-row-hover ${i % 2 === 0 ? 'bg-panel' : 'bg-input/40'}`}>
                     <td className="px-4 py-3"><VerdictBadge verdict={f.verdict} /></td>
                     <td className="px-4 py-3 text-text-dark font-medium">{f.user?.fullName ?? 'Unknown'}</td>
                     <td className="px-4 py-3 text-text-medium text-xs">{f.createdAt ? new Date(f.createdAt).toLocaleString() : '—'}</td>
@@ -111,13 +145,13 @@ export default function FeedbackInbox() {
                     </td>
                   </tr>
                   {expanded === f._id && (
-                    <tr key={`${f._id}-detail`} className="border-b border-border-light">
+                    <tr className="border-b border-border-light">
                       <td colSpan={4} className="px-4 py-3 bg-input border-l-4 border-accent-teal">
                         <p className="text-sm text-text-dark">{f.correctionText}</p>
                       </td>
                     </tr>
                   )}
-                </>
+                </Fragment>
               ))}
             </tbody>
           </table>
