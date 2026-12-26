@@ -1,13 +1,96 @@
-body {
-  margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
-    'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue',
-    sans-serif;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Dark mode overrides using CSS custom properties */
+:root {
+  --bg-page: #F0F2F5;
+  --bg-panel: #FFFFFF;
+  --bg-input: #F5F5F5;
+  --text-dark: #212121;
+  --text-medium: #616161;
+  --text-light: #9E9E9E;
+  --border-light: #E0E0E0;
+  --row-hover: #F5F5F5;
 }
 
-code {
-  font-family: source-code-pro, Menlo, Monaco, Consolas, 'Courier New',
-    monospace;
+.dark {
+  --bg-page: #121212;
+  --bg-panel: #1E1E1E;
+  --bg-input: #2A2A2A;
+  --text-dark: #E0E0E0;
+  --text-medium: #A0A0A0;
+  --text-light: #6B6B6B;
+  --border-light: #333333;
+  --row-hover: #252525;
 }
+
+/* Apply CSS variables to Tailwind's utility classes */
+.dark .bg-page { background-color: var(--bg-page); }
+.dark .bg-panel { background-color: var(--bg-panel); }
+.dark .bg-input-bg { background-color: var(--bg-input); }
+.dark .text-text-dark { color: var(--text-dark); }
+.dark .text-text-medium { color: var(--text-medium); }
+.dark .text-text-light { color: var(--text-light); }
+.dark .border-border-light { border-color: var(--border-light); }
+.dark .hover\:bg-row-hover:hover { background-color: var(--row-hover); }
+.dark .bg-row-hover { background-color: var(--row-hover); }
+.dark .bg-row-selected { background-color: #1a2e2b; }
+.dark .bg-red-50 { background-color: #2a1515; }
+.dark .bg-green-50 { background-color: #152a15; }
+.dark .bg-orange-50 { background-color: #2a2015; }
+.dark .bg-yellow-50 { background-color: #2a2615; }
+.dark .bg-red-100 { background-color: #4a1717; }
+.dark .bg-green-100 { background-color: #14391a; }
+.dark .bg-yellow-100 { background-color: #3d3510; }
+/* Brighter accents on dark panels */
+.dark .text-chrome-section,
+.dark .text-chrome-dark,
+.dark .text-accent-teal { color: #4DB6AC; }
+.dark .text-status-verified { color: #81C784; }
+.dark .text-status-hallucinated { color: #EF8A8A; }
+.dark .text-status-mismatch { color: #FFB066; }
+/* These keep a light background in dark mode, so their text stays dark */
+.dark .bg-status-uncertain.text-text-dark { color: #212121; }
+.dark .bg-white.text-chrome-section { color: #00695C; }
+
+/* ── F24: accessibility ─────────────────────────────────── */
+
+/* Keyboard focus is always visible */
+:focus-visible {
+  outline: 2px solid #00ACC1;
+  outline-offset: 2px;
+}
+
+/* High contrast: near-black text, strong borders, no faint greys */
+.high-contrast {
+  --hc-text: #000000;
+  --hc-border: #424242;
+  --hc-link: #00515A;
+}
+.high-contrast.dark {
+  --bg-page: #000000;
+  --bg-panel: #000000;
+  --bg-input: #0D0D0D;
+  --hc-text: #FFFFFF;
+  --hc-border: #BDBDBD;
+  --hc-link: #80DEEA;
+}
+.high-contrast .text-text-dark,
+.high-contrast .text-text-medium,
+.high-contrast .text-text-light { color: var(--hc-text); }
+.high-contrast .placeholder\:text-text-light::placeholder,
+.high-contrast .placeholder-text-light::placeholder { color: var(--hc-text); opacity: 0.8; }
+.high-contrast .border-border-light,
+.high-contrast .divide-border-light > * { border-color: var(--hc-border); }
+.high-contrast .bg-status-uncertain.text-text-dark { color: #000000; }
+.high-contrast .text-accent-teal { color: var(--hc-link); }
+.high-contrast .text-white\/60,
+.high-contrast .text-white\/70 { color: #FFFFFF; }
+.high-contrast:not(.dark) .text-status-verified { color: #1B5E20; }
+.high-contrast:not(.dark) .text-status-mismatch { color: #9A3412; }
+.high-contrast:not(.dark) .text-status-hallucinated { color: #9B1C1C; }
+.high-contrast:not(.dark) .text-status-uncertain { color: #6B4E00; }
+.high-contrast.dark .text-status-verified { color: #A5D6A7; }
+.high-contrast.dark .text-status-mismatch { color: #FFCC80; }
+.high-contrast.dark .text-status-hallucinated { color: #FF9E9E; }

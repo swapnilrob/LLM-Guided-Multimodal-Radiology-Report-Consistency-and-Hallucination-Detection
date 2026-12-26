@@ -1,0 +1,47 @@
+# Local full stack (L12):  docker compose up --build
+# Needs server/.env and ai-service/.env (see .env.example). The values below
+# replace the localhost addresses with the container names.
+services:
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    volumes:
+      - mongo-data:/data/db
+    ports:
+      - "27017:27017"
+
+  ai-service:
+    build: ./ai-service
+    restart: unless-stopped
+    env_file: ./ai-service/.env
+    ports:
+      - "8000:8000"
+
+  server:
+    build: ./server
+    restart: unless-stopped
+    env_file: ./server/.env
+    environment:
+      MONGODB_URI: mongodb://mongo:27017/radiology-hallucination-detector
+      AI_SERVICE_URL: http://ai-service:8000
+      CLIENT_URL: http://localhost:3000
+    depends_on:
+      - mongo
+      - ai-service
+    ports:
+      - "5000:5000"
+
+  client:
+    build:
+      context: ./client
+      args:
+        REACT_APP_API_URL: http://localhost:5000
+        REACT_APP_SOCKET_URL: http://localhost:5000
+    restart: unless-stopped
+    depends_on:
+      - server
+    ports:
+      - "3000:80"
+
+volumes:
+  mongo-data:
