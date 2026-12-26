@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const Analysis = require('../models/Analysis');
 const Team = require('../models/Team');
 const { decrypt } = require('../utils/encryption');
@@ -51,6 +52,9 @@ const listAnalyses = async (req, res, next) => {
 // GET /api/v1/analyses/:id — get full analysis detail
 const getAnalysisDetail = async (req, res, next) => {
   try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(404).json({ success: false, message: 'Analysis not found.' });
+    }
     const analysis = await Analysis.findOne({
       _id: req.params.id,
       user: req.user._id,
@@ -79,6 +83,7 @@ const getAnalysisDetail = async (req, res, next) => {
           text: c.text,
           anatomicalRegion: c.anatomicalRegion,
           verdict: c.verdict,
+          locationCheck: c.locationCheck,
           riskScore: c.riskScore,
           explanation: c.explanation,
           boundingBox: c.boundingBox,

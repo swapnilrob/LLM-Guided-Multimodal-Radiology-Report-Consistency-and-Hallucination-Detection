@@ -123,7 +123,7 @@ export default function MetricsDashboard() {
         </span>
       </div>
       <div className="bg-panel border border-border-light p-4">
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
           <div>
             <div className="text-xs text-text-medium uppercase tracking-wide mb-1">Status</div>
             <div className="flex items-center gap-2">
@@ -144,6 +144,27 @@ export default function MetricsDashboard() {
             <div className="text-sm font-semibold text-text-dark">
               {metrics?.uptime ?? '—'}
             </div>
+          </div>
+          {[
+            ['CPU', metrics?.cpuPercent, `${metrics?.cpuCores ?? '—'} cores`],
+            ['Memory', metrics?.memoryPercent, `${((metrics?.memoryUsedMB || 0) / 1024).toFixed(1)} of ${((metrics?.memoryTotalMB || 0) / 1024).toFixed(1)} GB`],
+          ].map(([label, percent, detail]) => (
+            <div key={label}>
+              <div className="text-xs text-text-medium uppercase tracking-wide mb-1">{label}</div>
+              <div className="text-sm font-semibold text-text-dark">{percent ?? '—'}%</div>
+              <div className="h-1.5 bg-border-light rounded-full my-1">
+                <div
+                  className={`h-1.5 rounded-full ${percent >= 90 ? 'bg-status-hallucinated' : percent >= 75 ? 'bg-status-mismatch' : 'bg-status-verified'}`}
+                  style={{ width: `${percent || 0}%` }}
+                />
+              </div>
+              <div className="text-xs text-text-medium">{detail}</div>
+            </div>
+          ))}
+          <div>
+            <div className="text-xs text-text-medium uppercase tracking-wide mb-1">Queue</div>
+            <div className="text-sm font-semibold text-text-dark">{metrics?.queueDepth ?? 0} analyses</div>
+            <div className="text-xs text-text-medium">{metrics?.activeBatches ?? 0} batches running</div>
           </div>
         </div>
       </div>

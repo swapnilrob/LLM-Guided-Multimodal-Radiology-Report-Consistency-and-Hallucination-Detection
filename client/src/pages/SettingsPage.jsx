@@ -1,10 +1,10 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+  FileText,
   Mail,
   Shield,
   LogOut,
-  Key,
   Eye,
   EyeOff,
   Check,
@@ -16,11 +16,15 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { changePassword, setupTwoFactor, confirmTwoFactor, disableTwoFactor } from '../api/authApi';
+import { changePassword } from '../api/authApi';
 import { getMySessions, revokeSession, revokeAllSessions } from '../api/sessionApi';
 import Layout from '../components/layout/Layout';
 import SectionHeader from '../components/common/SectionHeader';
 import DataRetentionPanel from '../components/settings/DataRetentionPanel';
+import DisplayPanel from '../components/settings/DisplayPanel';
+import NotificationPanel from '../components/settings/NotificationPanel';
+import ApiAccessPanel from '../components/settings/ApiAccessPanel';
+import TwoFactorPanel from '../components/settings/TwoFactorPanel';
 
 const inputClass =
   'w-full bg-input-bg border border-border-light rounded px-3 py-2.5 text-sm text-text-dark placeholder:text-text-light ' +
@@ -52,7 +56,7 @@ function Message({ type, children }) {
 }
 
 export default function SettingsPage() {
-  const { user, logout, refreshUser, updateUser } = useAuth();
+  const { user, logout, refreshUser } = useAuth();
   const navigate = useNavigate();
 
   // ── Change password state (C2) ──
@@ -63,15 +67,6 @@ export default function SettingsPage() {
   const [passwordError, setPasswordError] = useState('');
   const [passwordSuccess, setPasswordSuccess] = useState('');
   const [passwordLoading, setPasswordLoading] = useState(false);
-
-  // ── Two-factor state (M4) ──
-  const [twoFaSetup, setTwoFaSetup] = useState(null); // { qrCode, secret }
-  const [twoFaCode, setTwoFaCode] = useState('');
-  const [twoFaPassword, setTwoFaPassword] = useState('');
-  const [showDisable2fa, setShowDisable2fa] = useState(false);
-  const [twoFaLoading, setTwoFaLoading] = useState(false);
-  const [twoFaError, setTwoFaError] = useState('');
-  const [twoFaSuccess, setTwoFaSuccess] = useState('');
 
   // ── Sessions state (M8 / H8) ──
   const [sessions, setSessions] = useState([]);
@@ -132,64 +127,6 @@ export default function SettingsPage() {
       setPasswordError(err.response?.data?.message || 'Failed to change password. Please try again.');
     } finally {
       setPasswordLoading(false);
-    }
-  };
-
-  // ── Two-factor handlers (M4) ──
-  const startTwoFactorSetup = async () => {
-    setTwoFaError('');
-    setTwoFaSuccess('');
-    setTwoFaLoading(true);
-    try {
-      const data = await setupTwoFactor();
-      setTwoFaSetup({ qrCode: data.qrCode, secret: data.secret });
-      setTwoFaCode('');
-    } catch (err) {
-      setTwoFaError(err.response?.data?.message || 'Could not start two-factor setup.');
-    } finally {
-      setTwoFaLoading(false);
-    }
-  };
-
-  const confirmTwoFactorSetup = async (e) => {
-    e.preventDefault();
-    if (!/^\d{6}$/.test(twoFaCode.trim())) {
-      setTwoFaError('Enter the 6-digit code from your authenticator app.');
-      return;
-    }
-    setTwoFaError('');
-    setTwoFaLoading(true);
-    try {
-      await confirmTwoFactor(twoFaCode.trim());
-      setTwoFaSetup(null);
-      setTwoFaCode('');
-      updateUser({ twoFactorEnabled: true });
-      setTwoFaSuccess('Two-factor authentication is now enabled. You will be asked for a code when you sign in.');
-    } catch (err) {
-      setTwoFaError(err.response?.data?.message || 'Invalid code. Please try again.');
-    } finally {
-      setTwoFaLoading(false);
-    }
-  };
-
-  const handleDisableTwoFactor = async (e) => {
-    e.preventDefault();
-    if (!twoFaPassword) {
-      setTwoFaError('Enter your current password to turn off two-factor authentication.');
-      return;
-    }
-    setTwoFaError('');
-    setTwoFaLoading(true);
-    try {
-      await disableTwoFactor(twoFaPassword);
-      setTwoFaPassword('');
-      setShowDisable2fa(false);
-      updateUser({ twoFactorEnabled: false });
-      setTwoFaSuccess('Two-factor authentication has been turned off.');
-    } catch (err) {
-      setTwoFaError(err.response?.data?.message || 'Could not turn off two-factor authentication.');
-    } finally {
-      setTwoFaLoading(false);
     }
   };
 
@@ -288,6 +225,18 @@ export default function SettingsPage() {
                 </div>
               </div>
 
+              {/* F36 — analyses this month */}
+              <div className="flex items-center gap-3">
+                <FileText className="w-4 h-4 text-text-light shrink-0" />
+                <div>
+                  <p className="text-xs text-text-medium">Analyses This Month</p>
+                  <p className="text-sm text-text-dark">
+                    <span className="font-mono">{user?.monthlyAnalyses?.used ?? 0}</span>
+                    {user?.monthlyAnalyses?.limit ? <> of <span className="font-mono">{user.monthlyAnalyses.limit}</span></> : ' (no limit)'}
+                  </p>
+                </div>
+              </div>
+
               {/* H3 — storage usage */}
               <div className="flex items-start gap-3">
                 <HardDrive className="w-4 h-4 text-text-light shrink-0 mt-0.5" />
@@ -331,6 +280,7 @@ export default function SettingsPage() {
                   <button
                     type="button"
                     onClick={() => setShowPasswords(!showPasswords)}
+                    aria-label={showPasswords ? 'Hide passwords' : 'Show passwords'}
                     className="absolute right-3 top-1/2 -translate-y-1/2 text-text-light hover:text-text-medium transition-colors"
                   >
                     {showPasswords ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -379,124 +329,8 @@ export default function SettingsPage() {
         {/* SECTION 3: TWO-FACTOR AUTHENTICATION (M4) */}
         <div className="bg-panel rounded border border-border-light overflow-hidden">
           <SectionHeader number="3" title="TWO-FACTOR AUTHENTICATION" />
-
           <div className="p-4">
-            <Message type="success">{twoFaSuccess}</Message>
-            <Message type="error">{twoFaError}</Message>
-
-            <div className="flex items-center gap-3 mb-3">
-              <Key className="w-4 h-4 text-text-light shrink-0" />
-              <p className="text-sm text-text-dark">
-                Status:{' '}
-                {user?.twoFactorEnabled ? (
-                  <span className="inline-flex items-center gap-1 font-semibold text-status-verified">
-                    <Check className="w-3.5 h-3.5" /> Enabled
-                  </span>
-                ) : (
-                  <span className="font-semibold text-text-medium">Not enabled</span>
-                )}
-              </p>
-            </div>
-
-            {/* Not enabled — setup flow */}
-            {!user?.twoFactorEnabled && !twoFaSetup && (
-              <div className="space-y-2">
-                <p className="text-sm text-text-medium">
-                  Add a second step to sign-in using an authenticator app (Google Authenticator, Microsoft Authenticator, Authy).
-                </p>
-                <button
-                  onClick={startTwoFactorSetup}
-                  disabled={twoFaLoading}
-                  className="flex items-center gap-2 bg-chrome-section text-white px-5 py-2.5 rounded text-sm font-semibold uppercase tracking-wider
-                             hover:bg-chrome-section-alt transition-colors disabled:opacity-50"
-                >
-                  {twoFaLoading && <Loader2 className="w-4 h-4 animate-spin" />}
-                  Enable Two-Factor
-                </button>
-              </div>
-            )}
-
-            {!user?.twoFactorEnabled && twoFaSetup && (
-              <form onSubmit={confirmTwoFactorSetup} className="space-y-3">
-                <p className="text-sm text-text-dark">
-                  1. Scan this QR code with your authenticator app.
-                </p>
-                <img
-                  src={twoFaSetup.qrCode}
-                  alt="QR code for your authenticator app"
-                  className="w-44 h-44 border border-border-light rounded-sm bg-white"
-                />
-                <p className="text-xs text-text-medium">
-                  Can't scan it? Enter this key manually:{' '}
-                  <span className="font-mono text-text-dark break-all">{twoFaSetup.secret}</span>
-                </p>
-                <p className="text-sm text-text-dark">2. Enter the 6-digit code the app shows.</p>
-                <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    maxLength={6}
-                    value={twoFaCode}
-                    onChange={(e) => setTwoFaCode(e.target.value.replace(/\D/g, ''))}
-                    placeholder="123456"
-                    className={`${inputClass} w-32 font-mono tracking-widest`}
-                  />
-                  <button
-                    type="submit"
-                    disabled={twoFaLoading || twoFaCode.length !== 6}
-                    className="flex items-center gap-2 bg-chrome-section text-white px-5 py-2.5 rounded text-sm font-semibold uppercase tracking-wider
-                               hover:bg-chrome-section-alt transition-colors disabled:opacity-50"
-                  >
-                    {twoFaLoading && <Loader2 className="w-4 h-4 animate-spin" />}
-                    Verify & Enable
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => { setTwoFaSetup(null); setTwoFaError(''); }}
-                    className="px-4 py-2.5 text-sm font-semibold uppercase tracking-wider text-text-medium border border-border-light rounded hover:bg-row-hover"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </form>
-            )}
-
-            {/* Enabled — disable flow */}
-            {user?.twoFactorEnabled && !showDisable2fa && (
-              <button
-                onClick={() => { setShowDisable2fa(true); setTwoFaSuccess(''); setTwoFaError(''); }}
-                className="px-4 py-2.5 bg-panel text-status-hallucinated rounded text-sm font-semibold uppercase tracking-wider border-2 border-status-hallucinated hover:bg-red-50 transition-colors"
-              >
-                Turn Off Two-Factor
-              </button>
-            )}
-            {user?.twoFactorEnabled && showDisable2fa && (
-              <form onSubmit={handleDisableTwoFactor} className="flex flex-wrap items-center gap-2">
-                <input
-                  type="password"
-                  value={twoFaPassword}
-                  onChange={(e) => setTwoFaPassword(e.target.value)}
-                  placeholder="Current password"
-                  autoComplete="current-password"
-                  className={`${inputClass} max-w-xs`}
-                />
-                <button
-                  type="submit"
-                  disabled={twoFaLoading}
-                  className="flex items-center gap-2 px-4 py-2.5 bg-panel text-status-hallucinated rounded text-sm font-semibold uppercase tracking-wider border-2 border-status-hallucinated hover:bg-red-50 disabled:opacity-50"
-                >
-                  {twoFaLoading && <Loader2 className="w-4 h-4 animate-spin" />}
-                  Confirm
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setShowDisable2fa(false); setTwoFaPassword(''); setTwoFaError(''); }}
-                  className="px-4 py-2.5 text-sm font-semibold uppercase tracking-wider text-text-medium border border-border-light rounded hover:bg-row-hover"
-                >
-                  Cancel
-                </button>
-              </form>
-            )}
+            <TwoFactorPanel />
           </div>
         </div>
 
@@ -524,11 +358,11 @@ export default function SettingsPage() {
                       <p className="text-sm text-text-dark truncate">
                         {describeDevice(s.device)}
                         {s.current && (
-                          <span className="ml-2 text-[10px] font-semibold uppercase text-accent-teal">This device</span>
+                          <span className="ml-2 text-[0.625rem] font-semibold uppercase text-accent-teal">This device</span>
                         )}
                       </p>
                       <p className="text-xs text-text-light">
-                        IP <span className="font-mono">{s.ipAddress}</span> · Last active{' '}
+                        {s.location && s.location !== 'Unknown location' ? `${s.location} · ` : ''}IP <span className="font-mono">{s.ipAddress}</span> · Last active{' '}
                         {s.lastActive ? new Date(s.lastActive).toLocaleString() : '—'}
                       </p>
                     </div>
@@ -569,6 +403,10 @@ export default function SettingsPage() {
 
         {/* SECTION 5: DATA RETENTION (F19) */}
         <DataRetentionPanel number="5" />
+
+        <DisplayPanel number="6" />
+        <NotificationPanel number="7" />
+        <ApiAccessPanel number="8" />
       </div>
     </Layout>
   );

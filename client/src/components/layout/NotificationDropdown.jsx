@@ -2,8 +2,10 @@ import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Bell, X, CheckCircle2, AlertTriangle, Info, FileText, MessageSquare, Share2, HardDrive, Megaphone, Monitor,
+  AtSign, Bug, ShieldAlert,
 } from 'lucide-react';
 import { useNotifications } from '../../context/NotificationContext';
+import { getNotifications } from '../../api/notificationApi';
 
 const formatTime = (date) => {
   if (!date) return '';
@@ -24,14 +26,29 @@ const TITLES = {
   new_device: 'New sign-in',
   batch_complete: 'Batch complete',
   data_deleted: 'Data deleted (retention)',
+  mention: 'You were mentioned',
+  bug_report: 'Bug report',
+  report_reply: 'Your report',
+  security_alert: 'Security alert',
 };
 
 export default function NotificationDropdown() {
   const [open, setOpen] = useState(false);
+  const [archive, setArchive] = useState(null); // F28 — list of archived notifications, or null
   const dropdownRef = useRef(null);
   const navigate = useNavigate();
   const { notifications, unreadCount, markAllRead, markRead, removeNotification, clearAll } =
     useNotifications();
+  const shown = archive || notifications;
+
+  const toggleArchive = async () => {
+    if (archive) return setArchive(null);
+    try {
+      return setArchive((await getNotifications({ archived: true })).notifications);
+    } catch {
+      return setArchive([]);
+    }
+  };
 
   useEffect(() => {
     const handleClickOutside = (e) => {
@@ -56,6 +73,7 @@ export default function NotificationDropdown() {
 
   const dismiss = (id, e) => {
     e.stopPropagation();
+    if (archive) setArchive((prev) => prev.filter((n) => n._id !== id));
     removeNotification(id);
   };
 
@@ -78,6 +96,10 @@ export default function NotificationDropdown() {
       case 'new_device': return <Monitor className="w-4 h-4 text-status-mismatch shrink-0" />;
       case 'batch_complete': return <Info className="w-4 h-4 text-accent-teal shrink-0" />;
       case 'data_deleted': return <HardDrive className="w-4 h-4 text-text-medium shrink-0" />;
+      case 'mention': return <AtSign className="w-4 h-4 text-accent-teal shrink-0" />;
+      case 'bug_report':
+      case 'report_reply': return <Bug className="w-4 h-4 text-accent-teal shrink-0" />;
+      case 'security_alert': return <ShieldAlert className="w-4 h-4 text-status-hallucinated shrink-0" />;
       default: return <FileText className="w-4 h-4 text-text-medium shrink-0" />;
     }
   };
@@ -86,12 +108,14 @@ export default function NotificationDropdown() {
     <div className="relative" ref={dropdownRef}>
       <button
         onClick={() => setOpen(!open)}
+        aria-label={`Notifications${unreadCount > 0 ? `, ${unreadCount} unread` : ''}`}
+        aria-expanded={open}
         className="flex items-center gap-1.5 text-white/60 hover:text-white transition-colors relative"
       >
         <Bell className="w-4 h-4" />
         <span className="text-xs tracking-wider font-semibold">NOTIFICATIONS</span>
         {unreadCount > 0 && (
-          <span className="absolute -top-1 left-3 bg-red-500 text-white text-[10px] rounded-full min-w-4 h-4 px-1 flex items-center justify-center">
+          <span className="absolute -top-2.5 left-2 bg-red-500 text-white text-[0.625rem] rounded-full min-w-4 h-4 px-1 flex items-center justify-center">
             {unreadCount > 99 ? '99+' : unreadCount}
           </span>
         )}
@@ -100,23 +124,26 @@ export default function NotificationDropdown() {
       {open && (
         <div className="absolute right-0 top-10 w-80 bg-panel rounded border border-border-light shadow-lg z-50">
           <div className="flex items-center justify-between px-4 py-2.5 border-b border-border-light">
-            <h3 className="text-sm font-semibold text-text-dark">Notifications</h3>
-            {notifications.length > 0 && (
+            <h3 className="text-sm font-semibold text-text-dark">{archive ? 'Archive' : 'Notifications'}</h3>
+            {!archive && notifications.length > 0 && (
               <button onClick={clearAll} className="text-xs text-accent-teal hover:underline">Clear all</button>
             )}
           </div>
 
           <div className="max-h-80 overflow-y-auto">
-            {notifications.length === 0 ? (
+            {shown.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-8">
                 <Bell className="w-6 h-6 text-text-light mb-2" />
                 <p className="text-xs text-text-medium">No notifications</p>
               </div>
             ) : (
-              notifications.map((notification) => (
+              shown.map((notification) => (
                 <div
                   key={notification._id}
+                  role={notification.link ? 'button' : undefined}
+                  tabIndex={notification.link ? 0 : undefined}
                   onClick={() => openNotification(notification)}
+                  onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && openNotification(notification)}
                   className={`flex items-start gap-3 px-4 py-3 border-b border-border-light transition-colors
                              ${notification.link ? 'cursor-pointer hover:bg-row-hover' : ''}
                              ${notification.isRead ? 'bg-panel' : 'bg-row-selected'}`}
@@ -127,12 +154,13 @@ export default function NotificationDropdown() {
                       {TITLES[notification.type] || 'Notification'}
                     </p>
                     <p className="text-xs text-text-medium mt-0.5 leading-relaxed">{notification.message}</p>
-                    <p className="text-[10px] text-text-light mt-1">{formatTime(notification.createdAt)}</p>
+                    <p className="text-[0.625rem] text-text-light mt-1">{formatTime(notification.createdAt)}</p>
                   </div>
                   <button
                     onClick={(e) => dismiss(notification._id, e)}
                     className="text-text-light hover:text-text-medium transition-colors shrink-0"
                     title="Dismiss"
+                    aria-label="Dismiss"
                   >
                     <X className="w-3 h-3" />
                   </button>
@@ -140,6 +168,9 @@ export default function NotificationDropdown() {
               ))
             )}
           </div>
+          <button onClick={toggleArchive} className="w-full py-2 text-xs text-accent-teal hover:bg-row-hover border-t border-border-light">
+            {archive ? 'Back to notifications' : 'Older than 30 days'}
+          </button>
         </div>
       )}
     </div>

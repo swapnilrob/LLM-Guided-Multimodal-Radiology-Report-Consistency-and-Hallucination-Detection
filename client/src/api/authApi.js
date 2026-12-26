@@ -59,3 +59,15 @@ export const disableTwoFactor = async (password) => {
   const response = await API.post('/auth/2fa/disable', { password });
   return response.data;
 };
+
+// --- F16: email codes and recovery codes ---
+export const verifyRecoveryCode = async (tempToken, recoveryCode) =>
+  (await API.post('/auth/verify-2fa', { tempToken, recoveryCode })).data;
+export const resendEmailCode = async (tempToken) => (await API.post('/auth/2fa/resend', { tempToken })).data;
+export const setupEmailTwoFactor = async () => (await API.post('/auth/2fa/email/setup')).data;
+export const confirmEmailTwoFactor = async (token) => (await API.post('/auth/2fa/email/verify', { token })).data;
+export const newRecoveryCodes = async (password) => (await API.post('/auth/2fa/recovery-codes', { password })).data;
+
+// --- F33: set a new password with the link from an admin ---
+export const resetPassword = async (token, newPassword) =>
+  (await API.post('/auth/reset-password', { token, newPassword })).data;

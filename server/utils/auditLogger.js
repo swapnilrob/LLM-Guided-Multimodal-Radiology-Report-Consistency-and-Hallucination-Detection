@@ -1,4 +1,5 @@
 const AuditLog = require('../models/AuditLog');
+const { checkForAnomalies } = require('../services/anomalyService');
 
 /**
  * Records an action to the audit log.
@@ -12,6 +13,7 @@ const logAction = async ({ actionType, user = null, ipAddress = null, details = 
       ipAddress,
       details,
     });
+    await checkForAnomalies({ actionType, user, ipAddress });
   } catch (error) {
     // Log to console but don't disrupt the request that triggered this
     console.error('Failed to write audit log:', error.message);

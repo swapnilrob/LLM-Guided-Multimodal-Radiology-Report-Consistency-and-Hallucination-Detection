@@ -2,6 +2,9 @@ const crypto = require('crypto');
 const mongoose = require('mongoose');
 const Team = require('../models/Team');
 const Analysis = require('../models/Analysis');
+const { listBatches } = require('./batchController');
+const { teamUsedBytes } = require('../services/quotaService');
+const { logAction } = require('../utils/auditLogger');
 const { getImageUrl, IMAGE_FIELDS } = require('../utils/imageAccess');
 
 const invalidTeamId = (req, res) => {
@@ -162,6 +165,60 @@ const getTeamAnalyses = async (req, res, next) => {
   }
 };
 
+const isMemberOf = (team, userId) => team.members.some((m) => String(m.user) === String(userId));
+
+// GET /api/teams/:teamId/workspace — F42: shared storage and the team's batch queue
+const getTeamWorkspace = async (req, res, next) => {
+  try {
+    if (invalidTeamId(req, res)) return;
+    const team = await Team.findById(req.params.teamId);
+    if (!team || !isMemberOf(team, req.user._id)) {
+      return res.status(404).json({ success: false, message: 'Team not found' });
+    }
+    const [usedBytes, batches] = await Promise.all([teamUsedBytes(team._id), listBatches({ team: team._id })]);
+    res.status(200).json({
+      success: true,
+      storage: { usedMB: Math.round((usedBytes / 1024 / 1024) * 10) / 10, limitMB: team.sharedStorageQuota },
+      batches,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// PATCH /api/teams/:teamId/members/:userId   Body: { permissionLevel: 'member' | 'admin' }
+const updateMember = async (req, res, next) => {
+  try {
+    if (invalidTeamId(req, res)) return;
+    const { permissionLevel } = req.body || {};
+    if (!['member', 'admin'].includes(permissionLevel)) {
+      return res.status(400).json({ success: false, message: "permissionLevel must be 'member' or 'admin'" });
+    }
+    const team = await Team.findById(req.params.teamId);
+    const me = team?.members.find((m) => String(m.user) === String(req.user._id));
+    if (!me) return res.status(404).json({ success: false, message: 'Team not found' });
+    if (me.permissionLevel !== 'admin') {
+      return res.status(403).json({ success: false, message: 'Only team admins can change permissions' });
+    }
+    const member = team.members.find((m) => String(m.user) === req.params.userId);
+    if (!member) return res.status(404).json({ success: false, message: 'Member not found' });
+    if (String(member.user) === String(team.workspaceAdmin)) {
+      return res.status(400).json({ success: false, message: 'The workspace owner is always an admin' });
+    }
+    member.permissionLevel = permissionLevel;
+    await team.save();
+    await logAction({
+      actionType: 'team_permission_changed',
+      user: req.user._id,
+      ipAddress: req.ip,
+      details: { teamId: team._id, member: req.params.userId, permissionLevel },
+    });
+    res.status(200).json({ success: true, message: 'Permission changed' });
+  } catch (error) {
+    next(error);
+  }
+};
+
 // DELETE /api/teams/:teamId/members/:userId — remove a member (admin only)
 const removeMember = async (req, res, next) => {
   try {
@@ -239,6 +296,8 @@ module.exports = {
   getMyTeams,
   getTeamById,
   getTeamAnalyses,
+  getTeamWorkspace,
+  updateMember,
   removeMember,
   leaveTeam,
 };

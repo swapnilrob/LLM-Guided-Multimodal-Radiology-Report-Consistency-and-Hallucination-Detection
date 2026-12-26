@@ -11,6 +11,7 @@ const mockQuery = (result) => {
     populate: () => query,
     sort: () => query,
     limit: () => query,
+    skip: () => query,
     lean: () => query,
     exec: () => Promise.resolve(result),
     then: (resolve, reject) => Promise.resolve(result).then(resolve, reject),

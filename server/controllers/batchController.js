@@ -10,6 +10,7 @@ const Batch = require('../models/Batch');
 const User = require('../models/User');
 const { uploadImage } = require('../services/cloudinaryService');
 const { runBatch } = require('../services/batchService');
+const { reserveAnalyses, releaseAnalyses, teamStorageProblem } = require('../services/quotaService');
 const { getRetentionForUser } = require('../services/analysisCleanupService');
 const { imageFieldsFromUpload } = require('../utils/imageAccess');
 const { encrypt } = require('../utils/encryption');
@@ -65,6 +66,7 @@ const rankAnalyses = (analyses) =>
   });
 
 const createBatch = async (req, res, next) => {
+  let reserved = 0;
   try {
     const files = req.files || [];
     const reports = parseReports((req.body || {}).reports);
@@ -115,6 +117,22 @@ const createBatch = async (req, res, next) => {
       });
     }
 
+    if (team) {
+      const problem = await teamStorageProblem(team, totalBytes);
+      if (problem) return res.status(413).json({ success: false, code: 'TEAM_QUOTA_EXCEEDED', message: problem });
+    }
+
+    // F36 — monthly limit
+    const monthly = await reserveAnalyses(req.user, files.length);
+    if (!monthly.ok) {
+      return res.status(429).json({
+        success: false,
+        code: 'MONTHLY_LIMIT_REACHED',
+        message: `This batch needs ${files.length} analyses, but you have used ${monthly.used} of your ${monthly.limit} for this month.`,
+      });
+    }
+    reserved = files.length;
+
     // Upload every image first, so a failed upload does not leave half a batch
     const uploads = [];
     for (const file of files) {
@@ -140,12 +158,14 @@ const createBatch = async (req, res, next) => {
         batch: batch._id,
         ...imageFieldsFromUpload(upload),
         imageBytes: sizes[i],
+        reportSource: ['ai', 'human'].includes(req.body.reportSource) ? req.body.reportSource : 'unknown',
         originalReportText: encrypt(reports[i]),
         status: 'processing',
         expiresAt: expiryDate(now, effectiveRetentionDays),
       }))
     );
 
+    reserved = 0; // the analyses exist now, so they count
     batch.analyses = analyses.map((a) => a._id);
     await batch.save();
 
@@ -182,6 +202,7 @@ const createBatch = async (req, res, next) => {
     // Process the queue in the background, one analysis at a time
     runBatch(batch._id).catch((err) => console.error('[Batch] error:', err.message));
   } catch (error) {
+    if (reserved) await releaseAnalyses(req.user, reserved).catch(() => {});
     next(error);
   }
 };
@@ -200,29 +221,36 @@ const toItem = (analysis, position) => ({
   batchPosition: position,
 });
 
+// Batches with their progress, for the user's own list and the team queue (F42)
+const listBatches = async (filter) => {
+  const batches = await Batch.find(filter)
+    .populate('user', 'fullName')
+    .sort({ createdAt: -1 })
+    .limit(50)
+    .lean();
+  const ids = batches.flatMap((b) => b.analyses);
+  const analyses = await Analysis.find({ _id: { $in: ids } }).select('status batch').lean();
+  const byBatch = {};
+  analyses.forEach((a) => {
+    const key = String(a.batch);
+    (byBatch[key] = byBatch[key] || []).push(a);
+  });
+
+  return batches.map((b) => ({
+      _id: b._id,
+      owner: b.user?.fullName || null,
+      name: b.name,
+      status: b.status,
+      totalItems: b.totalItems,
+      createdAt: b.createdAt,
+      completedAt: b.completedAt,
+      progress: summarize(byBatch[String(b._id)] || []),
+    }));
+};
+
 const getMyBatches = async (req, res, next) => {
   try {
-    const batches = await Batch.find({ user: req.user._id }).sort({ createdAt: -1 }).limit(50).lean();
-    const ids = batches.flatMap((b) => b.analyses);
-    const analyses = await Analysis.find({ _id: { $in: ids } }).select('status batch').lean();
-    const byBatch = {};
-    analyses.forEach((a) => {
-      const key = String(a.batch);
-      (byBatch[key] = byBatch[key] || []).push(a);
-    });
-
-    res.status(200).json({
-      success: true,
-      batches: batches.map((b) => ({
-        _id: b._id,
-        name: b.name,
-        status: b.status,
-        totalItems: b.totalItems,
-        createdAt: b.createdAt,
-        completedAt: b.completedAt,
-        progress: summarize(byBatch[String(b._id)] || []),
-      })),
-    });
+    res.status(200).json({ success: true, batches: await listBatches({ user: req.user._id }) });
   } catch (error) {
     next(error);
   }
@@ -233,12 +261,22 @@ const getBatchById = async (req, res, next) => {
     if (!mongoose.isValidObjectId(req.params.id)) {
       return res.status(404).json({ success: false, message: 'Batch not found' });
     }
-    const batch = await Batch.findOne({ _id: req.params.id, user: req.user._id }).lean();
-    if (!batch) {
+    const batch = await Batch.findById(req.params.id).lean();
+    const allowed =
+      batch &&
+      (String(batch.user) === String(req.user._id) || (batch.team && (await isTeamMember(batch.team, req.user._id))));
+    if (!allowed) {
       return res.status(404).json({ success: false, message: 'Batch not found' });
     }
 
-    const analyses = await Analysis.find({ _id: { $in: batch.analyses } }).select(SUMMARY_FIELDS).lean();
+    // Team members only see the analyses that are still shared with the team
+    const isOwner = String(batch.user) === String(req.user._id);
+    const analyses = await Analysis.find({
+      _id: { $in: batch.analyses },
+      ...(isOwner ? {} : { team: batch.team }),
+    })
+      .select(SUMMARY_FIELDS)
+      .lean();
     const position = new Map(batch.analyses.map((id, i) => [String(id), i + 1]));
     const items = analyses.map((a) => toItem(a, position.get(String(a._id))));
 
@@ -261,4 +299,4 @@ const getBatchById = async (req, res, next) => {
   }
 };
 
-module.exports = { createBatch, getMyBatches, getBatchById, rankAnalyses, summarize, parseReports };
+module.exports = { createBatch, listBatches, getMyBatches, getBatchById, rankAnalyses, summarize, parseReports };

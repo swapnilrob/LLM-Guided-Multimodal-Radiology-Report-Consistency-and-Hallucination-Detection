@@ -46,3 +46,6 @@ export const updateAnalysisTeam = async (id, teamId) => {
   const response = await API.patch(`/analyses/${id}/team`, { teamId: teamId || null });
   return response.data;
 };
+
+// GET /api/analyses/:id/export — everything about one analysis, with its audit trail (F12)
+export const exportAnalysisData = async (id) => (await API.get(`/analyses/${id}/export`)).data.data;

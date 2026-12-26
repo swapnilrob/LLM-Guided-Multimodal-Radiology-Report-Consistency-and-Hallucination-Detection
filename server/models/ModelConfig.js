@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { decrypt } = require('../utils/encryption');
 
 // H4 / F34 — pipeline configuration chosen by an admin.
 // There is only one document, identified by key: 'global'.
@@ -64,6 +65,13 @@ const modelConfigSchema = new mongoose.Schema(
       default: 'flagged',
     },
     confidenceSamples: { type: Number, default: 5, min: 3, max: 10 },
+    // F04 — one extra AI call that checks where each finding is, separately from
+    // whether it is there
+    locationCheckEnabled: { type: Boolean, default: true },
+    // F34 — OpenRouter key set in the admin panel, encrypted. Empty = the key in
+    // ai-service/.env is used.
+    providerKeyEncrypted: { type: String, default: null, select: false },
+    providerKeyLast4: { type: String, default: null },
     updatedBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
@@ -83,6 +91,12 @@ modelConfigSchema.statics.getConfig = async function () {
     { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
   ).lean();
   return doc;
+};
+
+// The decrypted provider key, or null. Only the pipeline uses this.
+modelConfigSchema.statics.getProviderKey = async function () {
+  const doc = await this.findOne({ key: 'global' }).select('+providerKeyEncrypted').lean();
+  return doc?.providerKeyEncrypted ? decrypt(doc.providerKeyEncrypted) : null;
 };
 
 module.exports = mongoose.model('ModelConfig', modelConfigSchema);

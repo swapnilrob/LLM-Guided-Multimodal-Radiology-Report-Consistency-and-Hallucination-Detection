@@ -8,6 +8,9 @@ export default function Layout({ children }) {
 
   return (
     <div className="min-h-screen flex flex-col">
+      <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:z-[70] focus:p-3 focus:bg-panel focus:text-text-dark">
+        Skip to content
+      </a>
       <Navbar onMenuClick={() => setSidebarOpen(!sidebarOpen)} />
       <div className="flex flex-1">
         {/* Desktop sidebar — always visible on lg+ */}
@@ -30,7 +33,7 @@ export default function Layout({ children }) {
           </>
         )}
 
-        <main className="flex-1 bg-page p-3 overflow-x-hidden">
+        <main id="main" tabIndex={-1} className="flex-1 bg-page p-3 overflow-x-hidden">
           <AnnouncementBanner />
           {children}
         </main>

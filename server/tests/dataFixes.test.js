@@ -43,6 +43,7 @@ describe('admin data', () => {
     const id = objectId();
     jest.spyOn(User, 'find').mockReturnValue(mockQuery([{ _id: id }]));
     const find = jest.spyOn(AuditLog, 'find').mockReturnValue(mockQuery([]));
+    jest.spyOn(AuditLog, 'countDocuments').mockResolvedValue(0);
     const res = await request(app).get('/api/admin/audit-logs?search=10.0.').set('Authorization', auth);
     expect(res.status).toBe(200);
     const query = find.mock.calls[0][0];
@@ -82,7 +83,7 @@ describe('file signature check (F18)', () => {
       .field('reportText', 'Findings: clear.')
       .attach(field, Buffer.from('<html></html>'), { filename: 'fake.png', contentType: 'image/png' });
     expect(res.status).toBe(400);
-    expect(res.body.message).toMatch(/fake\.png.*not a valid JPEG or PNG/);
+    expect(res.body.message).toMatch(/fake\.png.*not a valid JPEG, PNG or DICOM/);
   });
 });
 

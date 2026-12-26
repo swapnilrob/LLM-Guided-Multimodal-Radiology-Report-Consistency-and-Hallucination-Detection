@@ -1,6 +1,7 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const Session = require('../models/Session');
+const { needsTwoFactorSetup } = require('../utils/twoFactor');
 
 // How often a session's lastActive time is written (avoids a DB write per request)
 const LAST_ACTIVE_UPDATE_MS = 60 * 1000;
@@ -78,6 +79,14 @@ const protect = async (req, res, next) => {
     const { user, session } = await authenticateAccessToken(token);
     req.user = user;
     req.sessionId = session._id;
+    // F16 — nothing but the account pages until a required 2FA is set up
+    if (needsTwoFactorSetup(user) && !/^\/api\/(auth|sessions)(\/|$)/.test(req.originalUrl.split('?')[0])) {
+      return res.status(403).json({
+        success: false,
+        code: 'TWO_FACTOR_SETUP_REQUIRED',
+        message: 'Your role requires two-factor authentication. Set it up to continue.',
+      });
+    }
     return next();
   } catch (error) {
     if (error instanceof AuthError) {

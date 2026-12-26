@@ -27,7 +27,11 @@ export default function ModelConfig() {
     pairwiseSameRegionOnly: false,
     confidenceSampling:     'flagged',
     confidenceSamples:      5,
+    locationCheckEnabled:   true,
+    providerKeyLast4:       null,
   });
+  const [newKey, setNewKey] = useState('');
+
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving]   = useState(false);
@@ -71,11 +75,28 @@ export default function ModelConfig() {
         pairwiseSameRegionOnly: config.pairwiseSameRegionOnly,
         confidenceSampling: config.confidenceSampling,
         confidenceSamples: config.confidenceSamples,
+        locationCheckEnabled: config.locationCheckEnabled,
       });
       if (res.data.data) setConfig((prev) => ({ ...prev, ...res.data.data }));
       showMsg('Configuration saved. New analyses will use these settings.');
     } catch (err) {
       showMsg(err.response?.data?.message || 'Failed to save configuration.', true);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // F34 — '' removes the key; the one in ai-service/.env is used again
+  const saveKey = async (providerKey) => {
+    if (!providerKey && !window.confirm('Remove this key? The key in ai-service/.env is used again.')) return;
+    setSaving(true);
+    try {
+      const res = await updateModelConfig({ providerKey });
+      setConfig((prev) => ({ ...prev, providerKeyLast4: res.data.data.providerKeyLast4 }));
+      setNewKey('');
+      showMsg(providerKey ? 'API key saved. New analyses use it.' : 'API key removed.');
+    } catch (err) {
+      showMsg(err.response?.data?.message || 'The key could not be saved.', true);
     } finally {
       setSaving(false);
     }
@@ -127,11 +148,37 @@ export default function ModelConfig() {
           <div className="bg-chrome-section px-3 py-1.5 mb-3">
             <span className="text-white text-xs font-semibold uppercase tracking-wide">API Credentials</span>
           </div>
-          <p className="flex items-start gap-2 text-sm text-text-medium max-w-lg">
+          <p className="flex items-start gap-2 text-sm text-text-medium max-w-lg mb-2">
             <Info className="w-4 h-4 mt-0.5 shrink-0 text-accent-teal" />
-            The OpenRouter API key is kept only in <span className="font-mono">ai-service/.env</span> (OPENROUTER_API_KEY).
-            It is never stored in the database or shown in the browser.
+            <span>
+              {config.providerKeyLast4 ? (
+                <>A key ending in <span className="font-mono text-text-dark">{config.providerKeyLast4}</span> is in use. It is stored encrypted and never shown again.</>
+              ) : (
+                <>The key in <span className="font-mono">ai-service/.env</span> (OPENROUTER_API_KEY) is in use. A key you save here is used instead, without a restart.</>
+              )}
+            </span>
           </p>
+          <div className="flex flex-wrap gap-2 max-w-lg">
+            <input
+              type="password"
+              aria-label="OpenRouter API key"
+              autoComplete="off"
+              value={newKey}
+              onChange={(e) => setNewKey(e.target.value)}
+              placeholder="New OpenRouter API key"
+              className="flex-1 min-w-[180px] px-3 py-2 text-sm border border-border-light rounded bg-input-bg text-text-dark placeholder:text-text-light focus:outline-none focus:border-border-focus"
+            />
+            <button type="button" onClick={() => saveKey(newKey.trim())} disabled={saving || !newKey.trim()}
+              className="px-4 py-2 text-xs font-semibold uppercase tracking-wide bg-chrome-section text-white rounded disabled:opacity-50">
+              Save key
+            </button>
+            {config.providerKeyLast4 && (
+              <button type="button" onClick={() => saveKey('')} disabled={saving}
+                className="px-4 py-2 text-xs font-semibold uppercase tracking-wide border border-status-hallucinated text-status-hallucinated rounded disabled:opacity-50">
+                Remove
+              </button>
+            )}
+          </div>
         </div>
 
         <div>
@@ -191,15 +238,17 @@ export default function ModelConfig() {
               { key: 'hallucinationDetectionEnabled',  label: 'Hallucination Detection' },
               { key: 'consistencyCheckEnabled',        label: 'Consistency Check' },
               { key: 'correctionEnabled',              label: 'Report Correction' },
+              { key: 'locationCheckEnabled',           label: 'Location Check (one extra AI call)' },
             ].map(({ key, label }) => (
-              <label key={key} className="flex items-center gap-3 cursor-pointer">
-                <div onClick={() => setConfig({ ...config, [key]: !config[key] })}
+              <div key={key} className="flex items-center gap-3">
+                <button type="button" role="switch" aria-checked={!!config[key]} aria-label={label}
+                  onClick={() => setConfig({ ...config, [key]: !config[key] })}
                   className={`w-10 h-5 rounded-full transition-colors relative cursor-pointer ${config[key] ? 'bg-accent-teal' : 'bg-border-light'}`}>
-                  <span className={`absolute top-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform ${config[key] ? 'translate-x-5' : 'translate-x-0.5'}`} />
-                </div>
+                  <span className={`absolute top-0.5 w-4 h-4 bg-white left-0 rounded-full transition-transform ${config[key] ? 'translate-x-5' : 'translate-x-0.5'}`} />
+                </button>
                 <span className="text-sm text-text-dark">{label}</span>
                 <span className={`text-xs font-semibold uppercase ${config[key] ? 'text-green-600' : 'text-text-light'}`}>{config[key] ? 'ON' : 'OFF'}</span>
-              </label>
+              </div>
             ))}
           </div>
         </div>

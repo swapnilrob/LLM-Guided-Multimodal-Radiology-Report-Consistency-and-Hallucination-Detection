@@ -66,7 +66,9 @@ const readDetail = async (response) => {
   return '';
 };
 
-const callAIService = async (endpoint, body) => {
+// apiKey: OpenRouter key set in the admin panel (F34), or null for the one in
+// ai-service/.env. It travels in a header, so it never shows up in a request body.
+const callAIService = async (endpoint, body, { apiKey = null } = {}) => {
   const settings = getSettings();
   let rateLimitRetries = 0;
   let serverRetries = 0;
@@ -79,7 +81,7 @@ const callAIService = async (endpoint, body) => {
     try {
       response = await fetch(`${settings.url}${endpoint}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(apiKey ? { 'X-Provider-Key': apiKey } : {}) },
         body: JSON.stringify(body),
         signal: controller.signal,
       });
@@ -140,21 +142,25 @@ const withOptions = (body, options = {}) => {
 };
 
 const extractClaims = async (reportText, options) =>
-  callAIService('/claims/extract', withOptions({ report_text: reportText }, options));
+  callAIService('/claims/extract', withOptions({ report_text: reportText }, options), options);
 
 const detectHallucinations = async (imageUrl, claims, options) =>
-  callAIService('/hallucination/detect', withOptions({ image_url: imageUrl, claims }, options));
+  callAIService('/hallucination/detect', withOptions({ image_url: imageUrl, claims }, options), options);
+
+// F04 — is each finding where the report says it is?
+const checkLocations = async (imageUrl, claims, options) =>
+  callAIService('/hallucination/locations', withOptions({ image_url: imageUrl, claims }, options), options);
 
 // F09 — self-consistency sampling. Temperature is fixed by the caller (0.7),
 // the admin temperature override is not applied here on purpose.
-const resampleVerdicts = async (imageUrl, claims, { samples, temperature = 0.7, model } = {}) => {
+const resampleVerdicts = async (imageUrl, claims, { samples, temperature = 0.7, model, apiKey } = {}) => {
   const body = { image_url: imageUrl, claims, samples, temperature };
   if (model) body.model = model;
-  return callAIService('/hallucination/resample', body);
+  return callAIService('/hallucination/resample', body, { apiKey });
 };
 
 const checkConsistency = async (reportText, options) =>
-  callAIService('/consistency/check', withOptions({ report_text: reportText }, options));
+  callAIService('/consistency/check', withOptions({ report_text: reportText }, options), options);
 
 // Code Fix Guide 6.1 / 6.2 — compare claims two at a time, with optional voting
 const checkPairwiseConsistency = async (claims, settings = {}, options) =>
@@ -172,7 +178,8 @@ const checkPairwiseConsistency = async (claims, settings = {}, options) =>
         max_pairs: settings.maxPairs || 45,
       },
       options
-    )
+    ),
+    options
   );
 
 const correctReport = async (reportText, flaggedClaims, violations, options) => {
@@ -197,7 +204,8 @@ const correctReport = async (reportText, flaggedClaims, violations, options) => 
         consistency_violations: safeViolations,
       },
       options
-    )
+    ),
+    options
   );
 };
 
@@ -220,6 +228,7 @@ module.exports = {
   backoffDelay,
   extractClaims,
   detectHallucinations,
+  checkLocations,
   resampleVerdicts,
   checkConsistency,
   checkPairwiseConsistency,

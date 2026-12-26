@@ -3,6 +3,7 @@ import { LayoutDashboard, FileText, User, Settings, Moon, Sun, BarChart3, Menu }
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import NotificationDropdown from './NotificationDropdown';
+import HelpMenu from '../help/HelpMenu';
 
 export default function Navbar({ onMenuClick }) {
   const navigate = useNavigate();
@@ -24,19 +25,20 @@ export default function Navbar({ onMenuClick }) {
       {/* Mobile menu button */}
       <button
         onClick={onMenuClick}
+        aria-label="Open menu"
         className="lg:hidden text-white/60 hover:text-white mr-3 transition-colors"
       >
         <Menu className="w-5 h-5" />
       </button>
 
       {/* App title */}
-      <span
+      <button
         onClick={() => navigate('/')}
-        className="font-bold text-sm tracking-wide cursor-pointer"
+        className="font-bold text-sm tracking-wide"
       >
         <span className="hidden sm:inline">Radiology Report Analyzer</span>
         <span className="sm:hidden">RRA</span>
-      </span>
+      </button>
 
       <div className="flex-1" />
 
@@ -47,6 +49,7 @@ export default function Navbar({ onMenuClick }) {
             <button
               key={item.path}
               onClick={() => navigate(item.path)}
+              aria-current={isActive(item.path) ? 'page' : undefined}
               className={`flex items-center gap-1.5 transition-colors
                          ${isActive(item.path) ? 'text-white' : 'text-white/60 hover:text-white'}`}
             >
@@ -60,6 +63,7 @@ export default function Navbar({ onMenuClick }) {
         <button
           onClick={toggleDarkMode}
           className="text-white/60 hover:text-white transition-colors"
+          aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
           title={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
         >
           {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
@@ -70,6 +74,8 @@ export default function Navbar({ onMenuClick }) {
           <User className="w-4 h-4" />
           USER: {user?.fullName?.toUpperCase() || 'GUEST'}
         </span>
+
+        <HelpMenu />
 
         {/* Notifications */}
         <NotificationDropdown />

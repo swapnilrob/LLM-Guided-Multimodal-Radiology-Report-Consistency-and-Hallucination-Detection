@@ -159,7 +159,7 @@ export default function ReportComparison({
         <div className="flex items-center justify-between mb-1.5">
           <p className="text-xs font-semibold text-text-medium uppercase tracking-wide">Original Report Text</p>
           {changeCount > 0 && (
-            <span className="text-[11px] text-text-light">
+            <span className="text-[0.6875rem] text-text-light">
               <span className={`px-1 ${REMOVED_CLASS}`}>flagged</span>{' '}
               <span className={`px-1 ${ADDED_CLASS}`}>corrected</span>
             </span>
@@ -208,7 +208,7 @@ export default function ReportComparison({
             <p className="text-xs font-semibold text-text-medium uppercase tracking-wide">
               Review Changes ({acceptedCount}/{changeCount} accepted)
             </p>
-            <div className="flex gap-2 text-[11px]">
+            <div className="flex gap-2 text-[0.6875rem]">
               <button onClick={() => setChangeDecisions({})} className="text-accent-teal hover:underline">Accept all</button>
               <button
                 onClick={() => setChangeDecisions(Object.fromEntries(changes.map((c) => [c.id, false])))}
@@ -263,7 +263,7 @@ export default function ReportComparison({
         <div>
           <div className="flex items-center justify-between mb-1.5">
             <p className="text-xs font-semibold text-text-medium uppercase tracking-wide">Final Report</p>
-            <span className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase text-status-verified">
+            <span className="inline-flex items-center gap-1 text-[0.6875rem] font-semibold uppercase text-status-verified">
               <CheckCircle2 className="w-3 h-3" />
               {ACTION_LABELS[decision.action] || decision.action}
             </span>
@@ -271,7 +271,7 @@ export default function ReportComparison({
           <div className="bg-panel border border-border-light border-l-[3px] border-l-status-verified rounded-sm p-3 text-sm text-text-dark leading-relaxed whitespace-pre-wrap">
             {decision.finalReportText}
           </div>
-          <p className="text-[11px] text-text-light mt-1">
+          <p className="text-[0.6875rem] text-text-light mt-1">
             {decision.decidedBy?.fullName ? `By ${decision.decidedBy.fullName} · ` : ''}
             {decision.decidedAt ? new Date(decision.decidedAt).toLocaleString() : ''}
           </p>
@@ -396,7 +396,7 @@ export default function ReportComparison({
             Mark as Valid Clinical Finding
           </button>
           {!enabled && (
-            <p className="flex items-center gap-1.5 text-[11px] text-text-light">
+            <p className="flex items-center gap-1.5 text-[0.6875rem] text-text-light">
               <Lock className="w-3 h-3" />
               {readOnlyReason}
             </p>

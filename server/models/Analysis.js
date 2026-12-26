@@ -54,6 +54,18 @@ const claimSchema = new mongoose.Schema(
       type: String,
       default: null,
     },
+    // F04 — is the finding where the report says it is? Kept apart from the verdict.
+    locationCheck: {
+      type: new mongoose.Schema(
+        {
+          status: { type: String, enum: ['correct', 'incorrect', 'uncertain'], required: true },
+          observedRegion: { type: String, default: null },
+          explanation: { type: String, default: null },
+        },
+        { _id: false }
+      ),
+      default: null,
+    },
     boundingBox: {
       x: { type: Number, default: null },
       y: { type: Number, default: null },
@@ -207,6 +219,12 @@ const analysisSchema = new mongoose.Schema(
       type: Number,
       default: 0,
       min: 0,
+    },
+    // F39 — who wrote the report, for the research statistics
+    reportSource: {
+      type: String,
+      enum: ['ai', 'human', 'unknown'],
+      default: 'unknown',
     },
     originalReportText: {
       type: String,

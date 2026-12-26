@@ -8,6 +8,7 @@ import {
   AlertCircle,
   Loader2,
   Users,
+  Camera,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { createAnalysis } from '../api/analysisApi';
@@ -16,6 +17,8 @@ import { getMyRetention } from '../api/retentionApi';
 import DataHandlingNotice from '../components/common/DataHandlingNotice';
 import Layout from '../components/layout/Layout';
 import SectionHeader from '../components/common/SectionHeader';
+import HelpTip from '../components/help/HelpTip';
+import { checkImageFile, isDicomFile, ACCEPTED_FILES } from '../utils/imageFile';
 
 export default function UploadPage() {
   const { token } = useAuth();
@@ -28,6 +31,7 @@ export default function UploadPage() {
 
   // ── Report text state ──
   const [reportText, setReportText] = useState('');
+  const [reportSource, setReportSource] = useState('ai'); // F39
 
   // ── H7: optional team workspace ──
   const [teams, setTeams] = useState([]);
@@ -51,25 +55,11 @@ export default function UploadPage() {
 
   // ── Ref for the hidden file input ──
   const fileInputRef = useRef(null);
-
-  // ── Allowed image types ──
-  const ALLOWED_TYPES = ['image/jpeg', 'image/png'];
-  const MAX_SIZE_MB = 10;
-
-  // ── Validate an image file ──
-  const validateImage = (file) => {
-    if (!ALLOWED_TYPES.includes(file.type)) {
-      return 'Only JPEG and PNG images are accepted.';
-    }
-    if (file.size > MAX_SIZE_MB * 1024 * 1024) {
-      return `File size must be under ${MAX_SIZE_MB}MB.`;
-    }
-    return null; // no error
-  };
+  const cameraInputRef = useRef(null);
 
   // ── Handle image selection (from file picker or drop) ──
   const handleImageSelect = (file) => {
-    const validationError = validateImage(file);
+    const validationError = checkImageFile(file);
     if (validationError) {
       setError(validationError);
       return;
@@ -77,6 +67,12 @@ export default function UploadPage() {
 
     setError('');
     setImageFile(file);
+
+    // Browsers cannot show DICOM files; the server converts them
+    if (isDicomFile(file)) {
+      setImagePreview(null);
+      return;
+    }
 
     // Create a preview URL so we can show a thumbnail
     const reader = new FileReader();
@@ -114,6 +110,7 @@ export default function UploadPage() {
 
   const handleFileInputChange = (e) => {
     const file = e.target.files[0];
+    e.target.value = ''; // so that the same file can be chosen again
     if (file) {
       handleImageSelect(file);
     }
@@ -149,6 +146,7 @@ export default function UploadPage() {
       const formData = new FormData();
       formData.append('image', imageFile);
       formData.append('reportText', reportText.trim());
+      formData.append('reportSource', reportSource);
       if (teamId) formData.append('teamId', teamId);
 
       // Call the backend
@@ -198,12 +196,20 @@ export default function UploadPage() {
 
           <div className="p-4">
             {/* If no image selected yet, show the drop zone */}
-            {!imagePreview ? (
+            {!imageFile ? (
               <div
                 onDragOver={handleDragOver}
                 onDragLeave={handleDragLeave}
                 onDrop={handleDrop}
                 onClick={handleFilePickerClick}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    handleFilePickerClick();
+                  }
+                }}
+                role="button"
+                tabIndex={0}
                 className={`border-2 border-dashed rounded-sm p-10 flex flex-col items-center justify-center cursor-pointer transition-colors
                            ${
                              imageDragOver
@@ -216,11 +222,11 @@ export default function UploadPage() {
                     imageDragOver ? 'text-accent-teal' : 'text-text-light'
                   }`}
                 />
-                <p className="text-sm font-medium text-text-dark">
+                <p className="text-sm font-medium text-text-dark text-center">
                   Drag and drop your chest X-ray image here
                 </p>
-                <p className="text-xs text-text-medium mt-1">
-                  or click to browse — JPEG and PNG only, max {MAX_SIZE_MB}MB
+                <p className="text-xs text-text-medium mt-1 text-center">
+                  or click to browse — JPEG or PNG up to 10 MB, DICOM up to 40 MB
                 </p>
               </div>
             ) : (
@@ -228,11 +234,15 @@ export default function UploadPage() {
               <div className="flex items-start gap-4">
                 {/* Thumbnail */}
                 <div className="relative w-48 h-48 rounded border border-border-light overflow-hidden bg-black shrink-0">
-                  <img
-                    src={imagePreview}
-                    alt="Chest X-ray preview"
-                    className="w-full h-full object-contain"
-                  />
+                  {imagePreview ? (
+                    <img
+                      src={imagePreview}
+                      alt="Chest X-ray preview"
+                      className="w-full h-full object-contain"
+                    />
+                  ) : (
+                    <p className="p-4 text-xs text-white text-center">DICOM file. The picture appears after the upload; patient data in the file is not kept.</p>
+                  )}
                 </div>
 
                 {/* File info and remove button */}
@@ -244,7 +254,7 @@ export default function UploadPage() {
                     </span>
                   </div>
                   <p className="text-xs text-text-medium">
-                    {(imageFile.size / (1024 * 1024)).toFixed(2)} MB — {imageFile.type}
+                    {(imageFile.size / (1024 * 1024)).toFixed(2)} MB — {isDicomFile(imageFile) ? 'DICOM' : imageFile.type}
                   </p>
                   <button
                     onClick={removeImage}
@@ -261,7 +271,27 @@ export default function UploadPage() {
             <input
               ref={fileInputRef}
               type="file"
-              accept=".jpg,.jpeg,.png"
+              accept={ACCEPTED_FILES}
+              onChange={handleFileInputChange}
+              className="hidden"
+            />
+
+            {/* F31 — take a photo; only on devices with a touch screen */}
+            {!imageFile && (
+              <button
+                type="button"
+                onClick={() => cameraInputRef.current?.click()}
+                className="mt-3 hidden [@media(pointer:coarse)]:flex w-full items-center justify-center gap-2 px-4 py-2.5 border border-border-light rounded text-sm font-semibold text-text-dark hover:border-accent-teal"
+              >
+                <Camera className="w-4 h-4 text-accent-teal" />
+                Take a photo
+              </button>
+            )}
+            <input
+              ref={cameraInputRef}
+              type="file"
+              accept="image/jpeg,image/png"
+              capture="environment"
               onChange={handleFileInputChange}
               className="hidden"
             />
@@ -274,10 +304,23 @@ export default function UploadPage() {
 
           <div className="p-4">
             <p className="text-xs text-text-medium mb-2">
-              Paste the AI-generated or manually written radiology report below.
-              Include both Findings and Impression sections for consistency analysis.
+              Paste the radiology report below. Include both Findings<HelpTip term="findings" /> and
+              Impression<HelpTip term="impression" /> for the consistency<HelpTip term="consistency" /> check.
             </p>
+            <label className="flex items-center gap-2 text-xs text-text-dark mb-2">
+              Written by
+              <select
+                value={reportSource}
+                onChange={(e) => setReportSource(e.target.value)}
+                className="px-2 py-1 text-xs border border-border-light rounded-sm bg-input-bg text-text-dark focus:outline-none focus:border-border-focus"
+              >
+                <option value="ai">an AI system</option>
+                <option value="human">a person</option>
+                <option value="unknown">not known</option>
+              </select>
+            </label>
             <textarea
+              aria-label="Report text"
               value={reportText}
               onChange={(e) => setReportText(e.target.value)}
               placeholder={`Findings: The lungs are clear bilaterally. There is no pleural effusion or pneumothorax. Heart size is normal. The mediastinal contours are unremarkable.\n\nImpression: No acute cardiopulmonary abnormality.`}

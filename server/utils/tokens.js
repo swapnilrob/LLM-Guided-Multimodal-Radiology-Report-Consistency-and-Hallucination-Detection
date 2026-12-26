@@ -11,8 +11,9 @@ const generateAccessToken = (userId, sessionId) =>
     expiresIn: ACCESS_TOKEN_TTL,
   });
 
-const generateRefreshToken = (userId, sessionId) =>
-  jwt.sign({ id: String(userId), sid: String(sessionId) }, process.env.JWT_REFRESH_SECRET, {
+// rid names this one refresh token; only the newest one of a session is valid (F13)
+const generateRefreshToken = (userId, sessionId, refreshId) =>
+  jwt.sign({ id: String(userId), sid: String(sessionId), rid: refreshId }, process.env.JWT_REFRESH_SECRET, {
     expiresIn: REFRESH_TOKEN_TTL,
   });
 

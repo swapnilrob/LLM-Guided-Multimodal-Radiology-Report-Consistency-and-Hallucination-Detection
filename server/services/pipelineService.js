@@ -9,6 +9,7 @@ const { normalizeVerdict, normalizeRiskScore } = require('../utils/verdicts');
 const {
   extractClaims,
   detectHallucinations,
+  checkLocations,
   resampleVerdicts,
   checkConsistency,
   checkPairwiseConsistency,
@@ -195,6 +196,28 @@ const loadConfig = async () => {
   }
 };
 
+// F34 — key set in the admin panel. If it cannot be read, the key of the AI
+// service itself is used.
+const loadProviderKey = async (config) => {
+  if (!config.providerKeyLast4) return null;
+  try {
+    return await ModelConfig.getProviderKey();
+  } catch (error) {
+    console.error('[Pipeline] Could not read the provider key:', error.message);
+    return null;
+  }
+};
+
+// F04 — location result of the AI service in the format of the database, or null
+const mapLocationCheck = (result) =>
+  ['correct', 'incorrect', 'uncertain'].includes(result?.status)
+    ? {
+        status: result.status,
+        observedRegion: result.observed_region || null,
+        explanation: result.explanation || null,
+      }
+    : null;
+
 // Tells the owner's open browser tabs that the status changed
 const emitStatus = (analysis) => {
   const io = getIO();
@@ -231,6 +254,7 @@ const runPipeline = async (analysisId, { notifyUser = true } = {}) => {
 
     const config = await loadConfig();
     const aiOptions = {
+      apiKey: await loadProviderKey(config),
       model: config.aiModel || null,
       temperature: typeof config.temperature === 'number' ? config.temperature : null,
     };
@@ -308,6 +332,7 @@ const runPipeline = async (analysisId, { notifyUser = true } = {}) => {
             samples: confidenceSamples,
             temperature: SAMPLING_TEMPERATURE,
             model: aiOptions.model,
+            apiKey: aiOptions.apiKey,
           })
         );
         (sampled.results || []).forEach((result, position) => {
@@ -319,6 +344,32 @@ const runPipeline = async (analysisId, { notifyUser = true } = {}) => {
       } catch (error) {
         console.error('[Pipeline] Confidence sampling failed:', error.message);
         warnings.push(`Confidence sampling failed: ${error.message}`);
+      }
+    }
+
+    // F04 — location check (never fails the analysis). Claims that say something
+    // is absent, or name no place, have no location to check.
+    const locationByIndex = {};
+    const locationIndexes =
+      enabled('hallucinationDetectionEnabled') && enabled('locationCheckEnabled')
+        ? verdicts.map((v, i) => (v.anatomical_region ? i : -1)).filter((i) => i >= 0)
+        : [];
+    if (locationIndexes.length > 0) {
+      try {
+        const checked = await runWithRestart('checkLocations', () =>
+          checkLocations(
+            getImageUrl(analysis),
+            locationIndexes.map((i) => ({ text: verdicts[i].text, anatomical_region: verdicts[i].anatomical_region })),
+            aiOptions
+          )
+        );
+        (checked.results || []).forEach((result, position) => {
+          const index = locationIndexes[position];
+          if (index !== undefined) locationByIndex[index] = mapLocationCheck(result);
+        });
+      } catch (error) {
+        console.error('[Pipeline] Location check failed:', error.message);
+        warnings.push(`Location check failed: ${error.message}`);
       }
     }
 
@@ -335,6 +386,7 @@ const runPipeline = async (analysisId, { notifyUser = true } = {}) => {
         confidenceSamples: conf ? conf.samples : null,
         flaggedBy: v.verdict === 'hallucinated' ? 'stage2' : null,
         explanation: v.explanation || null,
+        locationCheck: locationByIndex[index] || null,
         boundingBox: v.bounding_box
           ? {
               x: v.bounding_box.x,

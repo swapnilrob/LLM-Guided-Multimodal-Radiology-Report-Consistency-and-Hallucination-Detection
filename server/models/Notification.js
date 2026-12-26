@@ -19,6 +19,10 @@ const notificationSchema = new mongoose.Schema(
         'quota_warning',
         'new_device',
         'data_deleted',
+        'mention',
+        'bug_report',
+        'report_reply',
+        'security_alert',
       ],
       required: true,
     },
@@ -34,6 +38,11 @@ const notificationSchema = new mongoose.Schema(
     isRead: {
       type: Boolean,
       default: false,
+    },
+    // F28 — set automatically after 30 days
+    archivedAt: {
+      type: Date,
+      default: null,
     },
   },
   {

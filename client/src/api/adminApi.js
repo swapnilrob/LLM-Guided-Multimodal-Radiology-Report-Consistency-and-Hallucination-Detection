@@ -8,6 +8,10 @@ export const getAllUsers      = (params) => API.get('/admin/users', { params });
 export const updateUserRole   = (userId, role) => API.patch(`/admin/users/${userId}/role`, { role });
 export const suspendUser      = (userId) => API.patch(`/admin/users/${userId}/suspend`);
 export const deleteUser       = (userId) => API.delete(`/admin/users/${userId}`);
+// action: 'suspend' | 'activate' | 'delete'
+export const bulkUserAction   = (userIds, action) => API.post('/admin/users/bulk', { userIds, action });
+export const getUserActivity  = (userId) => API.get(`/admin/users/${userId}/activity`);
+export const resetUserPassword = (userId) => API.post(`/admin/users/${userId}/reset-password`);
 
 // ── Audit Logs (F35) ───────────────────────────────────────
 export const getAuditLogs     = (params) => API.get('/admin/audit-logs', { params });
@@ -22,10 +26,17 @@ export const getModelConfig    = () => API.get('/admin/model-config');
 export const updateModelConfig = (data) => API.put('/admin/model-config', data);
 
 // ── Quota (F36) ────────────────────────────────────────────
-export const updateUserQuota = (userId, quotaMB) => API.patch(`/admin/users/${userId}/quota`, { quotaMB });
+// changes: { quotaMB?, monthlyAnalyses? } — monthlyAnalyses null = no limit of their own
+export const updateUserQuota = (userId, changes) => API.patch(`/admin/users/${userId}/quota`, changes);
+export const updateRoleQuota = (role, changes) => API.patch('/admin/quotas/role', { role, ...changes });
+export const getTeamQuotas   = () => API.get('/admin/teams');
+export const updateTeamQuota = (teamId, quotaMB) => API.patch(`/admin/teams/${teamId}/quota`, { quotaMB });
 
 // ── Feedback (F38) ─────────────────────────────────────────
 export const getFeedback = (params) => API.get('/admin/feedback', { params });
+
+// ── AI verdict statistics (F44) ────────────────────────────
+export const getFeedbackStats = () => API.get('/admin/feedback-stats');
 
 // ── Research Export (F39) ──────────────────────────────────
 export const getResearchExport = (params) => API.get('/admin/research-export', { params });

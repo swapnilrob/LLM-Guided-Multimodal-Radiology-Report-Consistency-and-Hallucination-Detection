@@ -11,6 +11,23 @@ const commentSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       default: null,
     },
+    // F43 — or a consistency violation, or an area of the X-ray (percentages)
+    violationId: {
+      type: mongoose.Schema.Types.ObjectId,
+      default: null,
+    },
+    region: {
+      type: new mongoose.Schema(
+        {
+          x: { type: Number, min: 0, max: 100, required: true },
+          y: { type: Number, min: 0, max: 100, required: true },
+          width: { type: Number, min: 0, max: 100, required: true },
+          height: { type: Number, min: 0, max: 100, required: true },
+        },
+        { _id: false }
+      ),
+      default: null,
+    },
     author: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',

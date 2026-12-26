@@ -18,12 +18,18 @@ import SharedResultsPage from './pages/SharedResultsPage';
 import TeamsPage from './pages/TeamsPage';
 import BatchPage from './pages/BatchPage';
 import BatchResultsPage from './pages/BatchResultsPage';
+import ComparePage from './pages/ComparePage';
+import GlossaryPage from './pages/GlossaryPage';
+import SupportPage from './pages/SupportPage';
+import ResetPasswordPage from './pages/ResetPasswordPage';
+import TwoFactorSetupPage from './pages/TwoFactorSetupPage';
+import DisplaySync from './context/DisplaySync';
 
 // ── Protected Route wrapper ──
 // Waits while a previous session is being restored (H2), then sends signed-out
 // users to the login page and remembers where they wanted to go.
 function ProtectedRoute({ children }) {
-  const { isAuthenticated, initializing, signedOutByUser } = useAuth();
+  const { user, isAuthenticated, initializing, signedOutByUser } = useAuth();
   const location = useLocation();
 
   if (initializing) {
@@ -39,6 +45,9 @@ function ProtectedRoute({ children }) {
     const state = signedOutByUser ? undefined : { from: location.pathname + location.search };
     return <Navigate to="/login" replace state={state} />;
   }
+
+  // F16 — required two-factor authentication comes first
+  if (user.twoFactorSetupRequired) return <TwoFactorSetupPage />;
 
   return children;
 }
@@ -60,6 +69,7 @@ function App() {
   return (
     <ThemeProvider>
       <AuthProvider>
+        <DisplaySync />
         <NotificationProvider>
         <BrowserRouter>
           <Routes>
@@ -67,6 +77,7 @@ function App() {
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />
             <Route path="/two-factor" element={<TwoFactorPage />} />
+            <Route path="/reset-password/:token" element={<ResetPasswordPage />} />
 
             {/* Shared analysis — public via token */}
             <Route path="/shared/:token" element={<SharedResultsPage />} />
@@ -138,6 +149,11 @@ function App() {
               }
             />
 
+            {/* F12 — two analyses side by side */}
+            <Route path="/compare/:first/:second" element={<ProtectedRoute><ComparePage /></ProtectedRoute>} />
+            {/* F30 / F38 */}
+            <Route path="/glossary" element={<ProtectedRoute><GlossaryPage /></ProtectedRoute>} />
+            <Route path="/support" element={<ProtectedRoute><SupportPage /></ProtectedRoute>} />
 
             <Route
               path="/settings"

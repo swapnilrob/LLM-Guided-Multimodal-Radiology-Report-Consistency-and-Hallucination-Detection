@@ -34,7 +34,7 @@ export default function StatusBadge({ status, count }) {
 
   return (
     <span
-      className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold uppercase tracking-wide
+      className={`inline-flex items-center gap-1 px-3 py-1 rounded-full whitespace-nowrap text-xs font-semibold uppercase tracking-wide
                   ${config.bg} ${config.text}`}
     >
       {/* Show checkmark icon for verified */}

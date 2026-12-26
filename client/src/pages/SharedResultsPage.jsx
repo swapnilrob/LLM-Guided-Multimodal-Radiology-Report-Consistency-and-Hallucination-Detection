@@ -155,7 +155,7 @@ export default function SharedResultsPage() {
                 <span className="font-mono text-xs text-text-medium w-10">ID</span>
                 <span className="flex-1 text-xs font-semibold text-text-medium">Claim</span>
                 <span className="text-xs font-semibold text-text-medium w-12 text-right">Risk</span>
-                <span className="text-xs font-semibold text-text-medium w-48 text-right">Status</span>
+                <span className="text-xs font-semibold text-text-medium w-[13.5rem] text-right">Status</span>
               </div>
               {claims.length > 0 ? (
                 <div>
@@ -219,7 +219,7 @@ export default function SharedResultsPage() {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
             <div className="lg:col-span-6 lg:col-start-4">
               {canComment && isAuthenticated ? (
-                <CommentPanel analysisId={analysis._id} canPost shareToken={token} />
+                <CommentPanel analysisId={analysis._id} canPost shareToken={token} claims={claims} violations={consistencyViolations} />
               ) : (
                 <div className="bg-panel border border-border-light rounded p-4 flex items-center justify-between gap-3">
                   <p className="text-sm text-text-medium">This link allows comments. Sign in to read and join the discussion.</p>

@@ -17,11 +17,10 @@ import { createBatch, getMyBatches } from '../api/batchApi';
 import { getMyTeams } from '../api/teamApi';
 import { getMyRetention } from '../api/retentionApi';
 import DataHandlingNotice from '../components/common/DataHandlingNotice';
+import { ACCEPTED_FILES, checkImageFile } from '../utils/imageFile';
 
 const MAX_ITEMS = 10;
 const MIN_ITEMS = 2;
-const MAX_SIZE_MB = 10;
-const ALLOWED_TYPES = ['image/jpeg', 'image/png'];
 
 let nextKey = 1;
 const emptyItem = () => ({ key: nextKey++, file: null, reportText: '', error: '' });
@@ -58,12 +57,9 @@ export default function BatchPage() {
 
   const handleFile = (key, file) => {
     if (!file) return;
-    if (!ALLOWED_TYPES.includes(file.type)) {
-      updateItem(key, { error: 'Only JPEG and PNG images are accepted.' });
-      return;
-    }
-    if (file.size > MAX_SIZE_MB * 1024 * 1024) {
-      updateItem(key, { error: `File size must be under ${MAX_SIZE_MB}MB.` });
+    const problem = checkImageFile(file);
+    if (problem) {
+      updateItem(key, { error: problem });
       return;
     }
     updateItem(key, { file, error: '' });
@@ -122,12 +118,12 @@ export default function BatchPage() {
                       ${item.file ? 'border-accent-teal bg-row-selected text-text-dark' : 'border-border-light bg-input-bg text-text-medium hover:border-accent-teal-light'}`}
                   >
                     <ImageIcon className="w-4 h-4 shrink-0" />
-                    <span className="truncate">{item.file ? item.file.name : 'Choose chest X-ray (JPEG/PNG)'}</span>
+                    <span className="truncate">{item.file ? item.file.name : 'Choose chest X-ray (JPEG, PNG, DICOM)'}</span>
                   </button>
                   <input
                     ref={(el) => { fileInputs.current[item.key] = el; }}
                     type="file"
-                    accept=".jpg,.jpeg,.png"
+                    accept={ACCEPTED_FILES}
                     className="hidden"
                     onChange={(e) => handleFile(item.key, e.target.files[0])}
                   />
@@ -247,7 +243,7 @@ export default function BatchPage() {
                         {b.progress.pending ? ` · ${b.progress.pending} pending` : ''}
                       </p>
                     </div>
-                    <span className="text-[11px] font-semibold uppercase text-text-medium">{b.status}</span>
+                    <span className="text-[0.6875rem] font-semibold uppercase text-text-medium">{b.status}</span>
                     <ChevronRight className="w-4 h-4 text-text-light" />
                   </button>
                 </li>

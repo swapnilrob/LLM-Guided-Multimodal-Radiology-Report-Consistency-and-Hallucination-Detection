@@ -5,14 +5,25 @@ const Notification = require('../models/Notification');
 const getMyNotifications = async (req, res, next) => {
   try {
     const limit = Math.min(parseInt(req.query.limit, 10) || 30, 100);
+    // F28 — ?archived=true lists the ones older than 30 days
+    const archivedAt = req.query.archived === 'true' ? { $ne: null } : null;
     const [notifications, unreadCount] = await Promise.all([
-      Notification.find({ recipient: req.user._id }).sort({ createdAt: -1 }).limit(limit),
-      Notification.countDocuments({ recipient: req.user._id, isRead: false }),
+      Notification.find({ recipient: req.user._id, archivedAt }).sort({ createdAt: -1 }).limit(limit),
+      Notification.countDocuments({ recipient: req.user._id, isRead: false, archivedAt: null }),
     ]);
     res.status(200).json({ success: true, unreadCount, notifications });
   } catch (error) {
     next(error);
   }
+};
+
+// F28 — archives notifications older than 30 days (run on a timer)
+const archiveOldNotifications = async (now = new Date()) => {
+  const result = await Notification.updateMany(
+    { archivedAt: null, createdAt: { $lte: new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000) } },
+    { $set: { archivedAt: now, isRead: true } }
+  );
+  return result.modifiedCount || 0;
 };
 
 // PATCH /api/notifications/read-all
@@ -75,6 +86,7 @@ const clearNotifications = async (req, res, next) => {
 };
 
 module.exports = {
+  archiveOldNotifications,
   getMyNotifications,
   markAllRead,
   markRead,

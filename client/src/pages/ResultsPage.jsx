@@ -1,14 +1,15 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft, Loader2, AlertCircle, Download, Share2,
-  CheckCircle2, XCircle, AlertTriangle, Users, Info, Layers,
+  CheckCircle2, XCircle, AlertTriangle, Users, Info, Layers, FileJson, Search,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { getAnalysisById, updateDecision, updateAnalysisTeam } from '../api/analysisApi';
+import { getAnalysisById, updateDecision, updateAnalysisTeam, exportAnalysisData } from '../api/analysisApi';
 import { getFeedbackForAnalysis, getAnnotations, createAnnotation } from '../api/collaborationApi';
 import { getMyTeams } from '../api/teamApi';
 import { exportAnalysisPdf } from '../utils/exportPdf';
+import { downloadJson } from '../utils/download';
 import Layout from '../components/layout/Layout';
 import SectionHeader from '../components/common/SectionHeader';
 import ReliabilityGauge from '../components/common/ReliabilityGauge';
@@ -18,6 +19,9 @@ import ReportComparison from '../components/results/ReportComparison';
 import ImageViewer from '../components/results/ImageViewer';
 import ShareModal from '../components/results/ShareModal';
 import CommentPanel from '../components/results/CommentPanel';
+import AnatomyMap from '../components/results/AnatomyMap';
+import Collapsible from '../components/common/Collapsible';
+import HelpTip from '../components/help/HelpTip';
 
 export default function ResultsPage() {
   const { id } = useParams();
@@ -35,6 +39,17 @@ export default function ResultsPage() {
   const [myTeams, setMyTeams] = useState([]);
   const [teamSaving, setTeamSaving] = useState(false);
   const [teamError, setTeamError] = useState('');
+  const [exportError, setExportError] = useState('');
+
+  // F22 — search and filter for the claims
+  const [claimSearch, setClaimSearch] = useState('');
+  const [verdictFilter, setVerdictFilter] = useState('all');
+
+  // F43 — area of the X-ray for a comment
+  const [drawing, setDrawing] = useState(false);
+  const [commentRegion, setCommentRegion] = useState(null);
+  const [shownRegion, setShownRegion] = useState(null);
+  const imageRef = useRef(null);
 
   const userId = user?._id;
   const loadedFor = useRef(null);
@@ -111,6 +126,40 @@ export default function ResultsPage() {
     }
   };
 
+  const visibleClaims = useMemo(() => {
+    const query = claimSearch.trim().toLowerCase();
+    return (analysis?.claims || [])
+      .map((claim, index) => ({ claim, index }))
+      .filter(({ claim }) =>
+        verdictFilter === 'all' ||
+        (verdictFilter === 'location' ? claim.locationCheck?.status === 'incorrect' : claim.verdict === verdictFilter)
+      )
+      .filter(({ claim }) =>
+        !query || `${claim.text} ${claim.explanation || ''} ${claim.anatomicalRegion || ''}`.toLowerCase().includes(query)
+      );
+  }, [analysis, claimSearch, verdictFilter]);
+
+  // Selecting on the X-ray or the map must also work for a claim that is filtered out
+  const selectClaim = (index) => {
+    setSelectedClaim(index);
+    if (!visibleClaims.some((c) => c.index === index)) {
+      setClaimSearch('');
+      setVerdictFilter('all');
+    }
+  };
+
+  const showImage = () => imageRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+
+  // F12 — everything about this analysis as JSON
+  const handleJsonExport = async () => {
+    setExportError('');
+    try {
+      downloadJson(`analysis-${id}.json`, await exportAnalysisData(id));
+    } catch (err) {
+      setExportError(err.response?.data?.message || 'The export failed. Please try again.');
+    }
+  };
+
   if (loading) {
     return (
       <Layout>
@@ -157,9 +206,9 @@ export default function ResultsPage() {
     <Layout>
       <div className="space-y-3">
         {/* Top Bar */}
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-3">
-            <button onClick={() => navigate('/')} className="p-1.5 text-text-medium hover:text-text-dark transition-colors">
+            <button onClick={() => navigate('/')} aria-label="Back to dashboard" className="p-1.5 text-text-medium hover:text-text-dark transition-colors">
               <ArrowLeft className="w-5 h-5" />
             </button>
             <div>
@@ -174,7 +223,7 @@ export default function ResultsPage() {
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {isOwner && analysis.batch && (
               <button
                 onClick={() => navigate(`/batch/${analysis.batch._id || analysis.batch}`)}
@@ -185,12 +234,27 @@ export default function ResultsPage() {
               </button>
             )}
             <button
-              onClick={() => exportAnalysisPdf(analysis, { user, annotations })}
+              onClick={() =>
+                exportAnalysisPdf(analysis, {
+                  user,
+                  annotations,
+                  loadTrail: access?.role === 'shared' ? undefined : async () => (await exportAnalysisData(id)).auditTrail,
+                })
+              }
               className="flex items-center gap-1.5 px-3 py-1.5 border border-border-light rounded text-xs font-medium text-text-medium hover:text-text-dark hover:border-accent-teal transition-colors"
             >
               <Download className="w-3.5 h-3.5" />
               Export PDF
             </button>
+            {access?.role !== 'shared' && (
+              <button
+                onClick={handleJsonExport}
+                className="flex items-center gap-1.5 px-3 py-1.5 border border-border-light rounded text-xs font-medium text-text-medium hover:text-text-dark hover:border-accent-teal transition-colors"
+              >
+                <FileJson className="w-3.5 h-3.5" />
+                Export JSON
+              </button>
+            )}
             {access?.canManage && (
               <button
                 onClick={() => setShowShareModal(true)}
@@ -202,6 +266,8 @@ export default function ResultsPage() {
             )}
           </div>
         </div>
+
+        {exportError && <p role="alert" className="text-sm text-status-hallucinated">{exportError}</p>}
 
         {/* Who can see this analysis */}
         {!isOwner && access && (
@@ -220,15 +286,19 @@ export default function ResultsPage() {
             <div className="bg-panel rounded border border-border-light overflow-hidden">
               <SectionHeader number="1" title="INPUT & ANALYSIS" />
               <div className="p-3 space-y-4">
-                <ImageViewer imageUrl={imageUrl} claims={claims} selectedClaim={selectedClaim} onClaimSelect={setSelectedClaim} />
-                <div>
-                  <p className="text-xs font-semibold text-text-medium uppercase tracking-wide mb-1.5">AI Generated Report</p>
-                  <div className="bg-input-bg border border-border-light rounded-sm p-2.5 text-xs text-text-dark leading-relaxed max-h-40 overflow-y-auto whitespace-pre-wrap">
+                <Collapsible title="X-Ray Image">
+                  {imageUrl ? (
+                    <img src={imageUrl} alt="Uploaded chest X-ray" className="w-full border border-border-light rounded-sm bg-black" />
+                  ) : (
+                    <p className="text-xs text-text-medium">No image available</p>
+                  )}
+                </Collapsible>
+                <Collapsible title={analysis.reportSource === 'human' ? 'Report' : 'AI Generated Report'}>
+                  <div className="bg-input-bg border border-border-light rounded-sm p-2.5 text-xs text-text-dark leading-relaxed max-h-60 overflow-y-auto whitespace-pre-wrap">
                     {reportText || 'No report text.'}
                   </div>
-                </div>
-                <div>
-                  <p className="text-xs font-semibold text-text-dark uppercase tracking-wide mb-2 pt-2 border-t border-border-light">Analysis Summary</p>
+                </Collapsible>
+                <Collapsible title="Analysis Summary" className="pt-2 border-t border-border-light">
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between text-xs">
                       <span className="text-text-medium">Claims Extracted</span>
@@ -247,15 +317,16 @@ export default function ResultsPage() {
                       <span className="font-bold text-status-uncertain">{uncertainCount}</span>
                     </div>
                     <div className="flex items-center justify-between text-xs pt-1.5 border-t border-border-light">
-                      <span className="text-text-medium">Consistency Violations</span>
+                      <span className="text-text-medium">Consistency Violations<HelpTip term="violation" /></span>
                       <span className={`font-bold ${consistencyViolations.length > 0 ? 'text-status-mismatch' : 'text-status-verified'}`}>
                         {consistencyViolations.length}
                       </span>
                     </div>
                   </div>
-                </div>
-                <div className="pt-2 border-t border-border-light">
+                </Collapsible>
+                <div className="pt-2 border-t border-border-light text-center">
                   <ReliabilityGauge score={reliabilityScore} />
+                  <span className="text-xs text-text-medium">How is this calculated?<HelpTip term="reliability-score" /></span>
                 </div>
                 {/* H7 — team workspace */}
                 {isOwner && (
@@ -277,7 +348,7 @@ export default function ResultsPage() {
                     </select>
                     {teamError && <p className="text-xs text-status-hallucinated mt-1">{teamError}</p>}
                     {myTeams.length === 0 && (
-                      <p className="text-[11px] text-text-light mt-1">Create or join a team on the Teams page to share analyses with it.</p>
+                      <p className="text-[0.6875rem] text-text-light mt-1">Create or join a team on the Teams page to share analyses with it.</p>
                     )}
                   </div>
                 )}
@@ -289,16 +360,59 @@ export default function ResultsPage() {
           <div className="lg:col-span-6 space-y-3">
             <div className="bg-panel rounded border border-border-light overflow-hidden">
               <SectionHeader number="2" title="MULTIMODAL CLAIM VERIFICATION" />
+              <div ref={imageRef} className="grid grid-cols-1 md:grid-cols-2 gap-3 p-3 border-b border-border-light">
+                <Collapsible title="Anatomical Heatmap" aside={<HelpTip term="heatmap" />}>
+                  <AnatomyMap claims={claims} selectedClaim={selectedClaim} onClaimSelect={selectClaim} />
+                </Collapsible>
+                <ImageViewer
+                  imageUrl={imageUrl}
+                  claims={claims}
+                  selectedClaim={selectedClaim}
+                  onClaimSelect={selectClaim}
+                  drawing={drawing}
+                  onDrawn={(area) => {
+                    if (!area) return; // just a click: keep waiting for a drag
+                    setCommentRegion(area);
+                    setDrawing(false);
+                  }}
+                  marked={commentRegion || shownRegion}
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-border-light">
+                <div className="relative flex-1 min-w-[160px]">
+                  <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-text-light" />
+                  <input
+                    type="search"
+                    aria-label="Search claims"
+                    value={claimSearch}
+                    onChange={(e) => setClaimSearch(e.target.value)}
+                    placeholder="Search claims..."
+                    className="w-full pl-8 pr-2 py-1.5 text-xs border border-border-light rounded bg-input-bg text-text-dark placeholder:text-text-light focus:outline-none focus:border-border-focus"
+                  />
+                </div>
+                <select
+                  aria-label="Filter claims"
+                  value={verdictFilter}
+                  onChange={(e) => setVerdictFilter(e.target.value)}
+                  className="px-2 py-1.5 text-xs border border-border-light rounded bg-input-bg text-text-dark focus:outline-none focus:border-border-focus"
+                >
+                  <option value="all">All claims</option>
+                  <option value="hallucinated">Hallucinated</option>
+                  <option value="uncertain">Uncertain</option>
+                  <option value="supported">Verified</option>
+                  <option value="location">Location errors</option>
+                </select>
+              </div>
               <div className="flex items-center gap-3 px-4 py-2 border-b border-border-light bg-input-bg">
                 <div className="w-4" />
                 <span className="font-mono text-xs text-text-medium w-10">ID</span>
-                <span className="flex-1 text-xs font-semibold text-text-medium">Claim</span>
-                <span className="text-xs font-semibold text-text-medium w-12 text-right">Risk</span>
-                <span className="text-xs font-semibold text-text-medium w-48 text-right">Status</span>
+                <span className="flex-1 text-xs font-semibold text-text-medium">Claim<HelpTip term="claim" /></span>
+                <span className="text-xs font-semibold text-text-medium w-16 text-right">Risk<HelpTip term="risk-score" /></span>
+                <span className="text-xs font-semibold text-text-medium w-[13.5rem] text-right">Status<HelpTip term="verdict" /></span>
               </div>
-              {claims.length > 0 ? (
+              {visibleClaims.length > 0 ? (
                 <div>
-                  {claims.map((claim, index) => (
+                  {visibleClaims.map(({ claim, index }) => (
                     <ClaimRow
                       key={claim._id || index}
                       claim={claim}
@@ -317,7 +431,7 @@ export default function ResultsPage() {
                 </div>
               ) : (
                 <div className="flex items-center justify-center py-8">
-                  <p className="text-sm text-text-light">No claims extracted.</p>
+                  <p className="text-sm text-text-medium">{claims.length > 0 ? 'No claim matches this search.' : 'No claims extracted.'}</p>
                 </div>
               )}
             </div>
@@ -325,7 +439,7 @@ export default function ResultsPage() {
             {consistencyViolations.length > 0 && (
               <div className="bg-panel rounded border border-border-light overflow-hidden">
                 <div className="px-4 py-2.5 border-b border-border-light flex items-center justify-between">
-                  <h3 className="text-sm font-semibold text-text-dark">Consistency Violations</h3>
+                  <h3 className="text-sm font-semibold text-text-dark">Consistency Violations<HelpTip term="consistency" /></h3>
                   <StatusBadge status="mismatch" count={consistencyViolations.length} />
                 </div>
                 <div className="divide-y divide-border-light">
@@ -353,7 +467,7 @@ export default function ResultsPage() {
                         <p className="mt-2 text-xs text-text-medium leading-relaxed">{violation.explanation}</p>
                       )}
                       {violation.source === 'pairwise' && (
-                        <p className="mt-1 text-[11px] text-text-light">
+                        <p className="mt-1 text-[0.6875rem] text-text-light">
                           Found by pairwise claim comparison{violation.votes ? ` · ${violation.votes} vote${violation.votes === 1 ? '' : 's'}` : ''}
                         </p>
                       )}
@@ -389,7 +503,24 @@ export default function ResultsPage() {
         {/* Comments Section — below the three-panel grid */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
           <div className="lg:col-span-6 lg:col-start-4">
-            <CommentPanel analysisId={analysis._id} canPost={canWrite} />
+            <CommentPanel
+              analysisId={analysis._id}
+              canPost={canWrite}
+              claims={claims}
+              violations={consistencyViolations}
+              region={commentRegion}
+              onPickRegion={() => {
+                setShownRegion(null);
+                setDrawing(true);
+                showImage();
+              }}
+              onClearRegion={() => setCommentRegion(null)}
+              onShowTarget={({ claimIndex, region }) => {
+                if (claimIndex !== undefined) selectClaim(claimIndex);
+                setShownRegion(region || null);
+                showImage();
+              }}
+            />
           </div>
         </div>
       </div>

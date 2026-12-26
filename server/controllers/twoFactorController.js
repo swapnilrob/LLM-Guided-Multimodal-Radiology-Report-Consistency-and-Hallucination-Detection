@@ -1,7 +1,21 @@
 const speakeasy = require('speakeasy');
 const qrcode = require('qrcode');
 const User = require('../models/User');
+const { isEmailConfigured } = require('../utils/mailer');
+const { createRecoveryCodes } = require('../utils/secrets');
+const { isTwoFactorRequired, verifyTotp, sendEmailCode, checkEmailCode } = require('../utils/twoFactor');
 const { logAction } = require('../utils/auditLogger');
+
+// Switches 2FA on and creates the recovery codes, which are shown only once
+const enable2FA = async (user, method, req) => {
+  const { codes, hashes } = createRecoveryCodes();
+  user.twoFactorEnabled = true;
+  user.twoFactorMethod = method;
+  user.recoveryCodes = hashes;
+  await user.save();
+  await logAction({ actionType: '2fa_enabled', user: user._id, ipAddress: req.ip, details: { method } });
+  return { success: true, message: 'Two-factor authentication enabled', recoveryCodes: codes };
+};
 
 // --- Step 1: Generate a secret and QR code for the user to scan ---
 const setup2FA = async (req, res, next) => {
@@ -56,29 +70,69 @@ const verify2FASetup = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Two-factor authentication is already enabled' });
     }
 
-    const isValid = speakeasy.totp.verify({
-      secret: user.twoFactorSecret,
-      encoding: 'base32',
-      token: String(token).trim(),
-      window: 1,
-    });
-
-    if (!isValid) {
+    if (!verifyTotp(user.twoFactorSecret, token)) {
       return res.status(400).json({ success: false, message: 'Invalid verification code' });
     }
 
-    user.twoFactorEnabled = true;
-    await user.save();
-
-    await logAction({
-      actionType: '2fa_enabled',
-      user: user._id,
-      ipAddress: req.ip,
-    });
-
-    res.status(200).json({ success: true, message: 'Two-factor authentication enabled' });
+    return res.status(200).json(await enable2FA(user, 'totp', req));
   } catch (error) {
     next(error);
+  }
+};
+
+// --- Email codes instead of an app (F16) ---
+const setupEmail2FA = async (req, res, next) => {
+  try {
+    if (req.user.twoFactorEnabled) {
+      return res.status(400).json({
+        success: false,
+        message: 'Two-factor authentication is already enabled. Disable it first to change the method.',
+      });
+    }
+    if (!isEmailConfigured() || !(await sendEmailCode(req.user))) {
+      return res.status(503).json({
+        success: false,
+        message: 'Email codes are not available right now. Use an authenticator app instead.',
+      });
+    }
+    return res.status(200).json({ success: true, message: `We sent a code to ${req.user.email}` });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+const verifyEmail2FASetup = async (req, res, next) => {
+  try {
+    if (req.user.twoFactorEnabled) {
+      return res.status(400).json({ success: false, message: 'Two-factor authentication is already enabled' });
+    }
+    if (!(await checkEmailCode(req.user._id, (req.body || {}).token))) {
+      return res.status(400).json({ success: false, message: 'That code is wrong or has expired' });
+    }
+    const user = await User.findById(req.user._id);
+    return res.status(200).json(await enable2FA(user, 'email', req));
+  } catch (error) {
+    return next(error);
+  }
+};
+
+// --- New recovery codes; the old ones stop working ---
+// Body: { password }
+const regenerateRecoveryCodes = async (req, res, next) => {
+  try {
+    const user = await User.findById(req.user._id).select('+password');
+    if (!user.twoFactorEnabled) {
+      return res.status(400).json({ success: false, message: 'Two-factor authentication is not enabled' });
+    }
+    if (!(await user.comparePassword(String((req.body || {}).password || '')))) {
+      return res.status(401).json({ success: false, code: 'WRONG_PASSWORD', message: 'Password is incorrect' });
+    }
+    const { codes, hashes } = createRecoveryCodes();
+    await User.updateOne({ _id: user._id }, { $set: { recoveryCodes: hashes } });
+    await logAction({ actionType: 'recovery_codes_created', user: user._id, ipAddress: req.ip });
+    return res.status(200).json({ success: true, recoveryCodes: codes });
+  } catch (error) {
+    return next(error);
   }
 };
 
@@ -105,8 +159,16 @@ const disable2FA = async (req, res, next) => {
       });
     }
 
+    if (isTwoFactorRequired(user)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Your role requires two-factor authentication, so it cannot be turned off.',
+      });
+    }
+
     user.twoFactorEnabled = false;
     user.twoFactorSecret = null;
+    user.recoveryCodes = [];
     await user.save();
 
     await logAction({
@@ -121,4 +183,11 @@ const disable2FA = async (req, res, next) => {
   }
 };
 
-module.exports = { setup2FA, verify2FASetup, disable2FA };
+module.exports = {
+  setup2FA,
+  verify2FASetup,
+  setupEmail2FA,
+  verifyEmail2FASetup,
+  regenerateRecoveryCodes,
+  disable2FA,
+};

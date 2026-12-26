@@ -11,6 +11,8 @@ const { getImageUrl, imageFieldsFromUpload } = require('../utils/imageAccess');
 const { serializeAnalysis } = require('../utils/serializeAnalysis');
 const { notify } = require('../utils/notify');
 const { expiryDate } = require('../utils/retention');
+const { reserveAnalyses, releaseAnalyses, teamStorageProblem } = require('../services/quotaService');
+const { buildAnalysisExport } = require('../services/exportService');
 const { deleteAnalysisCompletely, getRetentionForUser } = require('../services/analysisCleanupService');
 
 const BYTES_PER_MB = 1024 * 1024;
@@ -41,8 +43,10 @@ const warnIfQuotaCrossed = async (userId, usedBefore, usedAfter, limitMB) => {
 };
 
 // --- Create a new analysis (upload image + report text) ---
-// multipart/form-data: image (file), reportText, teamId (optional)
+// multipart/form-data: image (file), reportText, teamId (optional),
+//                      reportSource: 'ai' | 'human' (optional)
 const createAnalysis = async (req, res, next) => {
+  let reserved = false;
   try {
     // 1. Validate that a report text was provided
     const { reportText, teamId } = req.body || {};
@@ -85,6 +89,22 @@ const createAnalysis = async (req, res, next) => {
       });
     }
 
+    if (team) {
+      const problem = await teamStorageProblem(team, fileBytes);
+      if (problem) return res.status(413).json({ success: false, code: 'TEAM_QUOTA_EXCEEDED', message: problem });
+    }
+
+    // F36 — monthly limit
+    const monthly = await reserveAnalyses(req.user, 1);
+    if (!monthly.ok) {
+      return res.status(429).json({
+        success: false,
+        code: 'MONTHLY_LIMIT_REACHED',
+        message: `You have used ${monthly.used} of your ${monthly.limit} analyses for this month.`,
+      });
+    }
+    reserved = true;
+
     // 5. Upload the image to Cloudinary
     const uploadResult = await uploadImage(req.file.buffer);
 
@@ -96,10 +116,13 @@ const createAnalysis = async (req, res, next) => {
       team,
       ...imageFieldsFromUpload(uploadResult),
       imageBytes: fileBytes,
+      reportSource: ['ai', 'human'].includes(req.body.reportSource) ? req.body.reportSource : 'unknown',
       originalReportText: encrypt(reportText),
       status: 'processing',
       expiresAt: expiryDate(new Date(), effectiveRetentionDays),
     });
+
+    reserved = false; // the analysis exists now, so it counts
 
     // 7. Count the image against the user's quota
     const updatedUser = await User.findByIdAndUpdate(
@@ -139,6 +162,7 @@ const createAnalysis = async (req, res, next) => {
       console.error('Pipeline error:', err.message);
     });
   } catch (error) {
+    if (reserved) await releaseAnalyses(req.user, 1).catch(() => {});
     next(error);
   }
 };
@@ -160,7 +184,7 @@ const getMyAnalyses = async (req, res, next) => {
   try {
     const analyses = await Analysis.find({ user: req.user._id })
       .select(
-        'user team batch status reliabilityScore originalReportText claims._id claims.verdict errorMessage expiresAt createdAt updatedAt'
+        'user team batch status reliabilityScore reportSource originalReportText claims._id claims.verdict claims.anatomicalRegion claims.locationCheck.status consistencyViolations._id errorMessage expiresAt createdAt updatedAt'
       )
       .populate('team', 'name')
       .sort({ createdAt: -1 })
@@ -210,6 +234,32 @@ const getAnalysisById = async (req, res, next) => {
     });
   } catch (error) {
     next(error);
+  }
+};
+
+// --- F12: everything about one analysis, including its audit trail ---
+// GET /api/analyses/:id/export   (owner and team members)
+const exportAnalysis = async (req, res, next) => {
+  try {
+    const access = await canAccessAnalysis(req.user, req.params.id);
+    if (!access || access.role === 'shared') {
+      return res.status(404).json({ success: false, message: 'Analysis not found' });
+    }
+    await access.analysis.populate([
+      { path: 'team', select: 'name' },
+      { path: 'user', select: 'fullName email' },
+      { path: 'clinicianDecision.decidedBy', select: 'fullName' },
+    ]);
+    const data = await buildAnalysisExport(access.analysis);
+    await logAction({
+      actionType: 'analysis_exported',
+      user: req.user._id,
+      ipAddress: req.ip,
+      details: { analysisId: access.analysis._id },
+    });
+    return res.status(200).json({ success: true, data });
+  } catch (error) {
+    return next(error);
   }
 };
 
@@ -325,6 +375,10 @@ const updateAnalysisTeam = async (req, res, next) => {
           message: 'You are not a member of the selected team',
         });
       }
+      if (String(analysis.team || '') !== String(teamId)) {
+        const problem = await teamStorageProblem(teamId, analysis.imageBytes || 0);
+        if (problem) return res.status(413).json({ success: false, code: 'TEAM_QUOTA_EXCEEDED', message: problem });
+      }
       analysis.team = teamId;
     } else {
       analysis.team = null;
@@ -389,6 +443,7 @@ module.exports = {
   createAnalysis,
   getMyAnalyses,
   getAnalysisById,
+  exportAnalysis,
   updateDecision,
   updateAnalysisTeam,
   deleteAnalysis,

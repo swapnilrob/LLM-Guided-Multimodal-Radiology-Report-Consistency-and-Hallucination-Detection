@@ -20,6 +20,13 @@ const apiKeySchema = new mongoose.Schema(
       required: true,
       trim: true,
     },
+    // F45 — hospital or organisation the key was issued for
+    institution: {
+      type: String,
+      trim: true,
+      maxlength: 120,
+      default: null,
+    },
     scopes: {
       type: [String],
       enum: ['read:analyses', 'write:analyses', 'read:teams'],

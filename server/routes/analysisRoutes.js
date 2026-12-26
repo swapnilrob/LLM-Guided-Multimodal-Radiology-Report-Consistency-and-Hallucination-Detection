@@ -4,6 +4,7 @@ const {
   createAnalysis,
   getMyAnalyses,
   getAnalysisById,
+  exportAnalysis,
   updateDecision,
   updateAnalysisTeam,
   deleteAnalysis,
@@ -17,6 +18,7 @@ const { verifyImageContent } = require('../middleware/verifyImageContent');
 router.post('/', protect, analysisLimiter, upload.single('image'), verifyImageContent, createAnalysis);
 router.get('/', protect, getMyAnalyses);
 router.get('/:id', protect, getAnalysisById);
+router.get('/:id/export', protect, exportAnalysis); // F12
 router.patch('/:id/decision', protect, updateDecision); // H1 — Accept / Overrule / Mark as Valid
 router.patch('/:id/team', protect, updateAnalysisTeam); // H7 — share with a team workspace
 router.delete('/:id', protect, deleteAnalysis);
